@@ -465,8 +465,9 @@ input[type=file]::file-selector-button{font:inherit;font-size:12px;font-weight:5
 .load-bars .channel-bar.own .bar{background:var(--accent)}
 .remotes small{display:block;margin-top:2px;color:var(--muted)}
 .panel-note{padding:0 20px 16px}
-.separate-switch .panel-body{padding:14px 20px}
-.separate-switch .field-row{border:0;padding:0}
+.separate-switch>.panel-body.field-row{padding:18px 22px;border:0}
+.separate-switch .field-row h4{margin-bottom:4px}
+@media (max-width:720px){.separate-switch>.panel-body.field-row{padding:16px}}
 .security-select.dirty{border-color:var(--accent);background:var(--accent-soft)}
 .row-between{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .row-between .mini-info{margin:0}

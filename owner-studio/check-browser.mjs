@@ -66,8 +66,8 @@ try{
  await nav('clients');await ptab(page,'clients:connections');await page.waitForFunction(()=>document.querySelectorAll('#page tbody tr').length>0,null,{timeout:20000});
  assert((await page.locator('#page').innerText()).includes('Active connections'));pass('Active connections are grouped by local device');
  await nav('wifi');await page.locator('[data-action="wifi-tab"][data-tab="primary"]').click();await page.waitForTimeout(400);
- assert.equal(await page.locator('select.security-select').count(),1);await page.locator('select.security-select').selectOption('transition');await page.waitForTimeout(300);
- const sec=await review();for(const k of ['/ sae','FHOverrideAuthType2G','FHOverrideAuthType5G','0x0060'])assert(sec.includes(k),k);assert.equal((sec.match(/\/ encryption|\/ sae\b/g)||[]).length>=2,true);await discard();
+ assert.equal(await page.locator('select.security-select').count(),1);const target=await page.locator('select.security-select').inputValue()==='transition'?'psk2':'transition';await page.locator('select.security-select').selectOption(target);await page.waitForTimeout(300);
+ const sec=await review();for(const k of ['/ sae','FHOverrideAuthType2G','FHOverrideAuthType5G',target==='transition'?'0x0060':'0x0020'])assert(sec.includes(k),k);assert.equal((sec.match(/\/ encryption|\/ sae\b/g)||[]).length>=2,true);await discard();
  await page.locator('#separate-ssid').check({force:true});await page.waitForTimeout(300);assert.equal(await page.locator('select.security-select').count(),2);
  await page.locator('select.security-select').nth(1).selectOption('wpa3');const one=await review();assert(one.includes('FHOverrideAuthType5G'));assert(!one.includes('FHOverrideAuthType2G'));await discard();
  await page.locator('#separate-ssid').uncheck({force:true});await page.waitForTimeout(300);assert.equal(await page.locator('#change-bar').isVisible(),false);
