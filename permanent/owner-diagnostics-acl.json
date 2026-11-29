@@ -1,0 +1,13 @@
+{
+  "owner-diagnostics": {
+    "description": "Read-only owner diagnostics",
+    "read": {
+      "ubus": {
+        "data_repo.device_info.temperature": ["getSensorStatus", "getTemperatureHistory"],
+        "reboot": ["history"],
+        "firmware": ["history"],
+        "service": ["list"]
+      }
+    }
+  }
+}

@@ -1,0 +1,66 @@
+#!/bin/sh
+# Owner control: no ISP connection-request mapping while TR-069 is disabled.
+[ "$(uci -q get easycwmp.@local[0].enable)" = 1 ] || exit 0
+
+[ "$DEVICE" = br-lan -a "$INTERFACE" = lan ] || exit 0
+[ "$ACTION" = ifup -o "$ACTION" = ifupdate ] || exit 0
+
+. /lib/functions.sh
+CIG_RULE_FILE="/etc/rule4agent"
+
+logger -p 6 -t "upnpc4agent" "CALL into ACTION=$ACTION DEVICE=$DEVICE IFUPDATE_ADDRESSES=$IFUPDATE_ADDRESSES IFUPDATE_DATA=${IFUPDATE_DATA};INTERFACE=${INTERFACE};"
+aei_set_tr69_bridge_pm() {
+        local local_ip="${1}"
+        local lan_ip="$(uci get network.lan.ipaddr)"
+
+        logger -p 6 -t "upnpc4agent" "Check DUT(${lan_ip}) for ${local_ip};"
+        if [ -n "${local_ip}" -a -n "${lan_ip}" -a "${local_ip}" != "${lan_ip}" ]; then
+                last_ip="${local_ip##*.}"
+                if [[ ${last_ip} -gt 1 ]] && [[ ${last_ip} -lt 255 ]]; then
+                        #adding tr069 pm rules via upnpc
+                        local TR69_PORT="$(uci get easycwmp.@local[0].port)"
+                        local TR69_PORT_PREFIX="49000"
+                        local TR69_PORT_REMOTE=$((${TR69_PORT_PREFIX} + ${last_ip}))
+
+                        logger -p 6 -t "upnpc4agent" "add rule(${local_ip} ${TR69_PORT} ${TR69_PORT_REMOTE} TCP)"
+                        echo "${local_ip}:${TR69_PORT_REMOTE}" > ${CIG_RULE_FILE}
+                        #/usr/bin/upnpc -a ${local_ip} ${TR69_PORT} ${TR69_PORT_REMOTE} TCP &> /dev/null &
+                        psid=$(ps |grep upnpclient | awk '{print $1}')
+                        kill -9 $psid 2>/dev/null
+                        /etc/upnpclient $local_ip $TR69_PORT $TR69_PORT_REMOTE &
+                        return 0
+                fi
+        fi
+
+        return 1
+}
+
+aei_remove_oldrule_file() {
+    local ip_port="$(cat ${CIG_RULE_FILE})"
+    local old_port="${ip_port##*:}"
+
+    #clean file&rule
+    if [ -n "${old_port}" ]; then
+        logger -p 6 -t "upnpc4agent" "removing acs rules(${old_port}) via non-bridge"
+        cp ${CIG_RULE_FILE} /etc/rule4agent-bak
+        rm -rf ${CIG_RULE_FILE}
+        #/usr/bin/upnpc -d ${old_port} TCP &> /dev/null
+        /usr/bin/upnpc -d ${old_port} TCP &> /tmp/upnprmrule.log
+    fi
+}
+
+op_mode=
+config_load aei-network
+config_get op_mode config mode
+
+if [ -s "${CIG_RULE_FILE}" ]; then
+    logger -p 6 -t "upnpc4agent" "Remove acs rules first!"
+    aei_remove_oldrule_file
+fi
+if [ "$op_mode" = "bridge" ]; then
+    logger -p 6 -t "upnpc4agent" "Trigger add acs rules via bridge mode"
+    curr_ip="$(ifconfig ${DEVICE} | awk '/inet addr/ {split ($2,A,":"); print A[2]}')"
+    aei_set_tr69_bridge_pm "${curr_ip}"
+fi
+
+exit 0

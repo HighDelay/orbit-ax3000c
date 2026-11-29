@@ -1,0 +1,13 @@
+import {chromium} from 'playwright-core';
+import fs from 'node:fs/promises';
+const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true});
+const context=await browser.newContext({viewport:{width:1512,height:1150},timezoneId:'Asia/Ho_Chi_Minh'});
+await context.addInitScript(sid=>sessionStorage.setItem('orbit_sid',sid),process.env.AX3000C_TEST_SID);
+const page=await context.newPage(),errors=[];
+page.on('pageerror',e=>errors.push(e.message));
+await page.goto('http://192.168.1.81/owner/');
+await page.waitForTimeout(7000);
+await fs.mkdir(new URL('./screenshots/',import.meta.url),{recursive:true});
+await page.screenshot({path:new URL('./screenshots/overview-dark.png',import.meta.url).pathname,fullPage:true});
+console.log(JSON.stringify({title:await page.title(),errors,alerts:await page.locator('.info-banner.warning').allTextContents(),heading:await page.locator('h1').allTextContents(),body:(await page.locator('#page').innerText()).slice(0,1300)}));
+await browser.close();

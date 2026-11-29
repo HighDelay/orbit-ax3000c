@@ -1,0 +1,6 @@
+{
+  "status/diagnostics": {"title": "Router Diagnostics", "acls": ["owner-diagnostics"], "view": "owner-diagnostics", "plugin": true, "index": 1},
+  "status/syslog": {"title": "System Log", "acls": ["owner-diagnostics"], "view": "owner-logs", "plugin": true, "index": 30},
+  "status/dmesg": {"title": "Kernel Log", "acls": ["owner-diagnostics"], "view": "owner-logs", "plugin": true, "index": 35},
+  "status/processes": {"title": "Processes", "acls": ["owner-diagnostics"], "view": "owner-logs", "plugin": true, "index": 40}
+}

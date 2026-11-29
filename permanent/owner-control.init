@@ -1,0 +1,11 @@
+#!/bin/sh /etc/rc.common
+# Dashboard files are copied from persistent /etc into the RAM-backed root.
+START=11
+
+start() {
+    /bin/sh /etc/owner-control/boot.sh
+}
+
+stop() {
+    return 0
+}

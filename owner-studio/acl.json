@@ -1,0 +1,7 @@
+{
+  "orbit-owner": {
+    "description": "Owner dashboard: vendor mesh configuration and interface link history",
+    "read": {"uci": ["ezmesh", "repacd"], "ubus": {"data_repo.interface.link": ["getHistory"]}},
+    "write": {"uci": ["ezmesh", "repacd"]}
+  }
+}

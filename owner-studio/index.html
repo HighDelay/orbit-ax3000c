@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>Orbit · AX3000C</title><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23f3b7d2'/%3E%3Ccircle cx='15' cy='17' r='6.6' stroke='%232a1721' stroke-width='2.6' fill='none'/%3E%3Ccircle cx='23.2' cy='9' r='2.7' fill='%232a1721'/%3E%3C/svg%3E"><link rel="stylesheet" href="./style.css"></head>
+<body>
+<aside class="sidebar" id="sidebar">
+  <a class="brand" href="#overview" aria-label="Orbit overview"><span data-brand></span><span class="brand-text">Orbit<small>Owner console</small></span></a>
+  <div class="device-chip"><span class="device-glyph" data-icon="router"></span><div class="device-copy"><strong id="device-name">AX3000C</strong><small id="device-address">Access point</small></div><span class="status-dot" id="device-dot"></span></div>
+  <nav id="navigation" aria-label="Main navigation"></nav>
+  <div class="sidebar-bottom">
+    <div class="ownership"><span class="ownership-icon" data-icon="shieldCheck"></span><span>Locally managed<small>ISP remote access off</small></span></div>
+    <a href="/" class="stock-link"><span data-icon="home"></span><span>Stock dashboard</span><span class="stock-arrow" data-icon="external"></span></a>
+    <div class="sidebar-version"><span id="orbit-version">Orbit</span><span id="sidebar-firmware">AP-AX3000C v1</span></div>
+  </div>
+</aside>
+<div class="scrim" id="scrim"></div>
+<main class="workspace">
+  <header class="topbar">
+    <div class="breadcrumbs"><button class="icon-button mobile-menu" id="menu-button" aria-label="Open navigation" data-icon="menu"></button><span class="crumb-icon" id="crumb-icon"></span><span class="muted crumb-group" id="crumb-group">Monitor</span><span class="crumb-slash" data-icon="chevronRight"></span><span id="breadcrumb">Overview</span></div>
+    <div class="top-actions"><span class="connection" id="connection"><span class="status-dot"></span>Connecting</span><button class="icon-button" id="theme-button" aria-label="Switch color theme" title="Switch theme"></button><button class="button quiet compact" id="refresh-button"><span data-icon="refresh"></span><span>Refresh</span></button><button class="icon-button" id="logout-button" aria-label="Sign out" title="Sign out" data-icon="logout"></button></div>
+  </header>
+  <section id="pending-banner" class="pending-banner" hidden aria-live="polite"></section>
+  <section class="page-heading"><div><div class="eyebrow" id="eyebrow">Monitor</div><h1 id="page-title">Overview</h1><p id="page-description"></p></div><div id="page-actions"></div></section>
+  <div id="page"><div class="loading-state"><span class="spinner"></span>Connecting to your access point…</div></div>
+  <footer class="page-footer"><span><span class="status-dot"></span>Runs on the access point · no cloud</span><span id="footer-info">Local administration</span></footer>
+</main>
+<div id="change-bar" class="change-bar" hidden><div class="change-copy"><span class="change-icon" data-icon="file"></span><div><strong id="change-count">0 pending changes</strong><small>Nothing is saved until you review and apply</small></div></div><div><button id="discard-button" class="button quiet">Discard</button><button id="review-button" class="button primary">Review changes</button></div></div>
+<dialog id="review-dialog" class="modal"><div id="review-content"></div></dialog>
+<dialog id="action-dialog" class="modal"><form method="dialog" id="action-form"><div class="eyebrow">Confirm action</div><h2 id="action-title"></h2><p id="action-description"></p><input id="action-input" class="action-input" hidden autocomplete="off" spellcheck="false" aria-label="Confirmation text"><div class="modal-actions"><button class="button quiet" value="cancel">Cancel</button><button class="button primary" id="action-confirm" value="confirm">Confirm</button></div></form></dialog>
+<div id="login-overlay" class="login-overlay" hidden><form id="login-form" class="login-card"><div class="brand"><span data-brand></span><span class="brand-text">Orbit<small>Owner console</small></span></div><h1>Sign in</h1><p>Use the access point’s local admin account.</p><label>Username<input name="username" autocomplete="username" value="admin" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><p id="login-error" class="error-text" role="alert"></p><button class="button primary" type="submit">Sign in <span data-icon="arrowRight"></span></button><a href="/" class="text-link">Open the stock dashboard <span data-icon="external"></span></a></form></div>
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<script type="module" src="./app.mjs"></script>
+</body></html>

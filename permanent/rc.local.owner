@@ -1,0 +1,10 @@
+# Put your custom commands here that should be executed once
+# the system init finished. By default this file does nothing.
+
+# BEGIN owner-control
+# The persistent /etc overlay is mounted during the vendor boot sequence.
+# Use this existing late-boot path as a fallback for newly added init links.
+/etc/init.d/owner-control start || logger -t owner-control 'Diagnostics startup failed'
+# END owner-control
+
+exit 0
