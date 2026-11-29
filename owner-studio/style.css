@@ -452,3 +452,7 @@ input[type=file]::file-selector-button{font:inherit;font-size:12px;font-weight:5
 .key-row .key-value{flex:1;min-width:120px;color:var(--text);overflow-wrap:anywhere}
 .day-bars{height:90px}
 .day-bars .channel-bar small{min-height:14px}
+.rf-lock{border:0;margin:0;padding:0;min-width:0}
+.rf-lock[disabled]{opacity:.55}
+.rf-lock[disabled] .panel-head .pill{opacity:1}
+.rf-form{margin-top:4px}

@@ -12,9 +12,11 @@ Orbit is a self-hosted owner dashboard for the FPT AP-AX3000C v1 (Qualcomm IPQ50
 | Clients | Wi-Fi and wired devices with signal, link rates and traffic; device nicknames; block or unblock devices |
 | Diagnostics | Chip temperatures and history, port counters, speed test (manual and scheduled), private packet capture, restart and power-loss summary, link events, logs, ping/traceroute (IPv4/IPv6), DNS lookup, redacted support bundle |
 | Wi-Fi & mesh | SSIDs and passwords, channels, width, transmit power, beacon/DTIM, OFDMA, MU-MIMO, U-APSD, A-MSDU, TWT, DFS, roaming and steering, guest network, Qualcomm mesh settings, nearby-network scan with a channel suggestion |
-| Network & DNS | Management address, resolver, bridge options, Ethernet ports with loop/CRC status, static routes, read-only router-mode features |
+| Network & DNS | Management address, resolver, bridge options, Ethernet ports with loop/CRC status, static routes, router-mode features (see below) |
 | Firewall | Existing rules and your own rules; system and ISP rules are protected |
 | Administration | Device details, timed root SSH, admin/root passwords, backup/restore, manual firmware install, factory reset, ISP service switches, services, schedules and the stock reboot/Wi-Fi timers |
+
+**Router-mode features (untested).** Port forwarding, DMZ, UPnP, protocol helpers (ALG), parental control, website filtering, DHCP reservations and Dynamic DNS have editors under **Network & DNS → Router features**. They stay locked while the access point runs in bridge mode (the usual setup behind another router) and unlock when the stock dashboard switches it to router mode (PPPoE, DHCP or static WAN). They use the same firmware calls as the stock pages, checked against the firmware's own code, but have not been tested on a unit running in router mode. Most save immediately, without the rollback below.
 
 Settings collect in a draft that you review before applying. Applying uses the router's own 90-second rollback: if a change cuts you off and you cannot press **Keep changes**, the router restores the previous settings by itself.
 
@@ -114,6 +116,7 @@ Keep a configuration backup (stock UI: **System → Backup / Upgrade**) before i
 
 ```sh
 node owner-studio/check-core.mjs        # offline logic tests
+# node owner-studio/check-router-mode.mjs  (live: simulated router mode, every save intercepted)
 lua owner-studio/check-scheduler.lua    # offline scheduler tests
 python3 installer/test_setup.py         # off-device installer tests (POSIX shell needed)
 python3 owner-studio/build.py           # builds owner-studio/build/ and the payload

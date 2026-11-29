@@ -53,7 +53,7 @@ const lan=()=>list(state.data.interfaces?.interface).find(x=>x.interface==='lan'
 const address=()=>lan()['ipv4-address']?.[0]?.address||location.hostname;
 const serviceRunning=name=>Object.values(state.data.services?.[name]?.instances||{}).some(x=>x.running);
 const api=(object,method,params={},timeout)=>rpc(state.sid,object,method,params,timeout);
-const optionalData=new Set(['topology','conntrack','disk','speedtests','linkHistory','lanstatus','wifiadv','easymesh','speedCfg','routes4cfg','routes6cfg','opmode','alg','upnpd','ddns','portfwd','dmz','parental','website','dhcpres','remoteweb','captureStatus','nameList','config:aeiRebootTimer','config:aeiWiFiTimer']);
+const optionalData=new Set(['topology','conntrack','disk','speedtests','linkHistory','lanstatus','wifiadv','easymesh','speedCfg','routes4cfg','routes6cfg','opmode','alg','upnpd','ddns','portfwd','dmz','parental','website','dhcpres','remoteweb','captureStatus','nameList','config:aeiRebootTimer','config:aeiWiFiTimer','config:ddns']);
 
 async function backend(action,values={},timeout=18000){
  const response=await fetch('/cgi-bin/orbit-admin',{method:'POST',headers:{'Content-Type':'application/json','X-Orbit-Request':'1'},body:JSON.stringify({sid:state.sid,action,...values}),signal:AbortSignal.timeout(timeout)});
@@ -357,17 +357,57 @@ function staticRoutes(v6){
  const rows=list(state.data[v6?'routes6cfg':'routes4cfg']?.data),err=state.optional[v6?'routes6cfg':'routes4cfg'];
  return panel(v6?'IPv6 static routes':'IPv4 static routes','Saved by the firmware and applied when added',err?`<div class="empty-state">${icon('info')}<span>Static routes are unavailable: ${h(err)}</span></div>`:table(['Network',v6?'Prefix':'Netmask','Gateway',''],rows.map(r=>[`<span class="mono">${h(r.Network)}</span>`,h(v6?r.Prefix:r.Netmask),`<span class="mono">${h(r.Gateway)}</span>`,btn('Remove','route-delete','danger compact',`data-v6="${v6?1:0}" data-index="${h(r.index)}"`,'trash')]),'No static routes.')+`<div class="panel-body"><form class="route-form" data-v6="${v6?1:0}"><div class="form-grid three"><label class="field">Network<input name="network" required placeholder="${v6?'2001:db8::':'10.0.0.0'}"></label><label class="field">${v6?'Prefix length':'Netmask'}<input name="mask" required placeholder="${v6?'64':'255.255.255.0'}"></label><label class="field">Gateway<input name="gateway" required placeholder="${v6?'fe80::1':'192.168.1.1'}"></label></div><div class="modal-actions"><button class="button" type="submit">${icon('plus')}<span>Add route</span></button></div></form></div>`,'','full','arrowRight');
 }
-function routerFeatures(){
- const d=state.data,mode=d.opmode?.mode,yes=x=>x===true||x===1||x==='1'||x==='true',on=(x,yes='On',no='Off')=>x?badge(yes,'warn'):badge(no,'neutral'),count=(n,unit)=>n?badge(`${n} ${unit}`,'warn'):badge('None','neutral');
+// Router-mode features use the same firmware calls as the stock pages. They are
+// locked in bridge mode and untested on a unit running in router mode.
+const routerMode=()=>!!state.data.opmode?.mode&&state.data.opmode.mode!=='bridge';
+const truthy=x=>x===true||x===1||x==='1'||x==='true';
+const RF={portfwd:{get:'portfwd_get',set:'portfwd_set',key:'redirect'},parental:{get:'parentctrl_get',set:'parentctrl_set',key:'blocking_list'},website:{get:'websitefilter_get',set:'websitefilter_set',key:'blocking_list'},dhcpres:{get:'dhcp_reservation_get',set:'dhcp_reservation_set',key:'host'}};
+const rfRows=kind=>list(state.data[kind]?.[RF[kind].key]);
+const flip=x=>typeof x==='boolean'?!x:truthy(x)?'0':'1';
+const UNTESTED=badge('Untested','warn');
+function rfGuard(){
+ if(!routerMode())throw new Error('Router-mode features can only be changed while the access point runs in router mode.');
+ if(state.pending)throw new Error('Finish the confirmation window first.');
+}
+async function rfSaveList(kind,delta){
+ rfGuard();
+ // The stock website-filter page drops _idx before sending; the others keep it.
+ const items=delta.map(row=>{const x={...row};if(kind==='website')delete x._idx;return x;});
+ const r=await api('data_repo.weboui',RF[kind].set,{[RF[kind].key]:items},60000);
+ if(r?.status===false)throw new Error('The firmware rejected the change.');
+ state.data[kind]=await api('data_repo.weboui',RF[kind].get);render();
+}
+function rfConfirm(title,detail,run){return confirmAction(title,`${detail} This saves immediately, without the 90-second rollback, and has not been tested on a unit in router mode. Keep a configuration backup.`,run);}
+function rfRowActions(kind,row){const idx=h(row._idx??'');return `<div class="rules-actions">${'enabled' in row?btn(truthy(row.enabled)?'Disable':'Enable','rf-toggle','quiet compact',`data-kind="${kind}" data-idx="${idx}"`):''}${btn('Remove','rf-delete','danger compact',`data-kind="${kind}" data-idx="${idx}"`,'trash')}</div>`;}
+const stateBadge=row=>'enabled' in row?badge(truthy(row.enabled)?'On':'Off',truthy(row.enabled)?'':'neutral'):'';
+function rfAddForm(id,fields,label){return `<div class="panel-body"><form id="${id}" class="rf-form"><div class="form-grid three">${fields}</div><div class="modal-actions"><button class="button" type="submit">${icon('plus')}<span>${label}</span></button></div></form></div>`;}
+function routerSummary(){
+ const d=state.data,on=(x,yes='On',no='Off')=>x?badge(yes,'warn'):badge(no,'neutral'),count=(n,unit)=>n?badge(`${n} ${unit}`,'warn'):badge('None','neutral');
  const algs=Object.entries(d.alg||{}).filter(([,v])=>String(v)==='1').map(([k])=>k.toUpperCase());
  const rows=[
-  ['Port forwarding',count(list(d.portfwd?.redirect).length,'rules')],['DMZ host',on(yes(d.dmz?.dmz_v4?.enabled),d.dmz?.dmz_v4?.dest_ip||'On')],['UPnP port mapping',on(yes(d.upnpd?.config?.enabled))],
-  ['Dynamic DNS',Object.keys(d.ddns||{}).length&&!['0','false',false].includes(d.ddns.enabled)?badge('Configured','warn'):badge('Not configured','neutral')],['Parental control',count(list(d.parental?.blocking_list).length,'rules')],
-  ['Website filtering',count(list(d.website?.blocking_list).length,'sites')],['DHCP reservations',count(list(d.dhcpres?.host).length,'hosts')],
+  ['Port forwarding',count(rfRows('portfwd').length,'rules')],['DMZ host',on(truthy(d.dmz?.dmz_v4?.enabled),d.dmz?.dmz_v4?.dest_ip||'On')],['UPnP port mapping',on(truthy(d.upnpd?.config?.enabled))],
+  ['Dynamic DNS',truthy(cfg('ddns','myddns_ipv4').enabled)?badge('On','warn'):badge('Off','neutral')],['Parental control',count(rfRows('parental').length,'rules')],
+  ['Website filtering',count(rfRows('website').length,'sites')],['DHCP reservations',count(rfRows('dhcpres').length,'hosts')],
   ['Protocol helpers (ALG)',algs.length?h(algs.join(', ')):badge('None','neutral')],['Remote web access from WAN',on(String(d.remoteweb?.State)==='1')]
  ];
- return banner(`This access point runs in <strong>${h(mode==='bridge'?'bridge mode':mode||'unknown mode')}</strong>. These stock router features act on traffic the device routes itself, so they have no effect while it bridges to your main router. The stock dashboard also blocks DMZ, firewall and parental control in bridge mode.`)+
-  panel('Router-mode features','Current saved state, read from the firmware',`<div class="detail-list">${rows.map(([k,v])=>detail(k,v)).join('')}</div><p class="mini-info">Change the operating mode or these features in the <a class="text-link" href="/">stock dashboard ${icon('external')}</a>. Switching to router mode would put a second NAT and DHCP server on your network.</p>`,badge(mode==='bridge'?'Bridge mode':'Router mode','blue'),'','globe');
+ return panel('Current state','Saved router-mode settings, read from the firmware',`<div class="detail-list">${rows.map(([k,v])=>detail(k,v)).join('')}</div><p class="mini-info">Remote web access from the internet stays read-only in Orbit. Change the operating mode in the <a class="text-link" href="/">stock dashboard ${icon('external')}</a>.</p>`,badge(routerMode()?'Router mode':'Bridge mode','blue'),'','globe');
+}
+function routerFeatures(){
+ const d=state.data,mode=d.opmode?.mode,routed=routerMode();
+ const intro=routed?banner(`This access point runs in <strong>${h(mode)} mode</strong>. The controls below use the same firmware calls as the stock pages but <strong>have not been tested on a unit in router mode</strong>. Most of them save immediately, without the 90-second rollback.`,true)
+  :banner(`This access point runs in <strong>${h(mode||'an unknown')} mode</strong>. These stock router features act on traffic the device routes itself, so they have no effect while it bridges to your main router, and Orbit keeps their controls locked. They unlock when the stock dashboard switches the unit to router mode (PPPoE, DHCP or static WAN). They are untested in that mode.`);
+ const ports=panel('Port forwarding','Forward a port on the WAN side to a device on your network',table(['Protocol','External port','Device IP','Device port','State',''],rfRows('portfwd').map(r=>[h({'tcp udp':'TCP+UDP',tcp:'TCP',udp:'UDP'}[r.proto]||r.proto),`<span class="mono">${h(r.src_dport)}</span>`,`<span class="mono">${h(r.dest_ip)}</span>`,`<span class="mono">${h(r.dest_port)}</span>`,stateBadge(r),rfRowActions('portfwd',r)]),'No port forwarding rules.')+
+  rfAddForm('rf-portfwd-form',`<label class="field">Protocol<select name="proto"><option value="tcp udp">TCP+UDP</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label><label class="field">External port<input name="src_dport" required placeholder="8080 or 8000-8100"></label><label class="field">Device IP<input name="dest_ip" required placeholder="192.168.1.20"></label><label class="field">Device port<input name="dest_port" required placeholder="80"></label>`,'Add rule'),UNTESTED,'full','arrowRight');
+ const dmz=d.dmz?.dmz_v4||{},alg=d.alg||{};
+ const single=`<div class="two-col">${panel('DMZ and UPnP','Expose one device, or let devices open ports themselves',`<form id="rf-dmz-form">${toggleRaw('enabled','DMZ host',truthy(dmz.enabled))}<div class="form-grid"><label class="field">DMZ device IP<input name="dest_ip" value="${h(dmz.dest_ip||'')}" placeholder="192.168.1.20"></label></div><div class="modal-actions"><button class="button" type="submit">${icon('check')}<span>Save DMZ</span></button></div></form><form id="rf-upnp-form">${toggleRaw('enabled','UPnP port mapping',truthy(d.upnpd?.config?.enabled))}<div class="modal-actions"><button class="button" type="submit">${icon('check')}<span>Save UPnP</span></button></div></form>`,UNTESTED,'','globe')}${panel('Protocol helpers (ALG)','Help these protocols work through NAT',`<form id="rf-alg-form">${['ftp','tftp','sip','h323','pptp','rtsp','l2tp','ipsec'].map(k=>toggleRaw(k,k.toUpperCase(),String(alg[k])==='1')).join('')}<div class="modal-actions"><button class="button" type="submit">${icon('check')}<span>Save helpers</span></button></div></form>`,UNTESTED,'','sliders')}</div>`;
+ const parental=panel('Parental control','Block a device during set hours',table(['Name','Device','Days','Blocked from','State',''],rfRows('parental').map(r=>[h(r.name),`<span class="mono">${h(r.mac)}</span>`,h(list(r.weekdays).join(', ')),`${h(r.start)}–${h(r.stop)}`,stateBadge(r),rfRowActions('parental',r)]),'No parental control rules.')+
+  rfAddForm('rf-parental-form',`<label class="field">Rule name<input name="name" required maxlength="32"></label><label class="field">Device MAC<input name="mac" required placeholder="aa:bb:cc:dd:ee:ff"></label><label class="field">Blocked from<input name="start" type="time" required value="22:00"></label><label class="field">Until<input name="stop" type="time" required value="06:00"></label><div class="wide">${dayChipsRaw({Mon:1,Tue:1,Wed:1,Thu:1,Fri:1,Sat:1,Sun:1})}</div>`,'Add rule'),UNTESTED,'full','clock');
+ const website=panel('Website filtering','Block websites for every device or for chosen addresses',table(['Website','Devices',''],rfRows('website').map(r=>[h(r.website),h(list(r.ip).join(', ')),rfRowActions('website',r)]),'No blocked websites.')+
+  rfAddForm('rf-website-form',`<label class="field">Website<input name="website" required placeholder="example.com"></label><label class="field">Devices<input name="ip" value="ALL" placeholder="ALL or IPs separated by spaces"></label>`,'Block website'),UNTESTED,'full','shield');
+ const dhcp=panel('DHCP reservations','Always give a device the same address',table(['Device MAC','Address',''],rfRows('dhcpres').map(r=>[`<span class="mono">${h(r.mac)}</span>`,`<span class="mono">${h(r.ip)}</span>`,rfRowActions('dhcpres',r)]),'No reservations.')+
+  rfAddForm('rf-dhcp-form',`<label class="field">Device MAC<input name="mac" required placeholder="aa:bb:cc:dd:ee:ff"></label><label class="field">Address<input name="ip" required placeholder="192.168.1.20"></label>`,'Add reservation'),UNTESTED,'full','network');
+ const dd=cfg('ddns','myddns_ipv4')['.type']?panel('Dynamic DNS','Keep a hostname pointed at your WAN address; changes go through the review draft',`${toggle('ddns','myddns_ipv4','enabled','Dynamic DNS','Update the hostname when the WAN address changes.')}<div class="form-grid">${field('ddns','myddns_ipv4','service_name','Provider',{options:[['dyndns','Dyndns.org'],['noip','No-IP'],['changeip','ChangeIP'],['gnudip','GnuDIP'],['tzo','TZO'],['ods','ODS']]})}${field('ddns','myddns_ipv4','domain','Hostname')}${field('ddns','myddns_ipv4','username','Username')}${field('ddns','myddns_ipv4','password','Password',{secret:true,hint:'Leave blank to keep the saved password.'})}</div>`,UNTESTED,'','globe'):'';
+ return intro+routerSummary()+`<fieldset class="rf-lock" ${routed?'':'disabled'}>${ports}${single}${parental}${website}<div class="two-col">${dhcp}${dd}</div></fieldset>`;
 }
 function capturePanel(){
  const c=state.data.captureStatus||{};
@@ -469,7 +509,7 @@ async function refresh(full=false){
    routes4cfg:()=>api('aei-route','get'),routes6cfg:()=>api('aei-route6','get'),opmode:()=>api('op-mode','get'),alg:()=>api('alg','get'),upnpd:()=>api('data_repo.weboui','upnpd_get'),ddns:()=>api('ddns','get'),
    portfwd:()=>api('data_repo.weboui','portfwd_get'),dmz:()=>api('data_repo.weboui','dmz_get'),parental:()=>api('data_repo.weboui','parentctrl_get'),website:()=>api('data_repo.weboui','websitefilter_get'),dhcpres:()=>api('data_repo.weboui','dhcp_reservation_get'),remoteweb:()=>api('remote-gui','get'),captureStatus:()=>backend('capture_status'),nameList:()=>backend('names_get')});
   for(const [i,device] of ['ath0','ath1'].entries()){tasks[i?'channels5':'channels24']=()=>api('iwinfo','freqlist',{device});tasks[i?'powers5':'powers24']=()=>api('iwinfo','txpowerlist',{device});}
-  for(const config of ['wireless','network','system','firewall','dhcp','ezmesh','repacd','aeiRebootTimer','aeiWiFiTimer'])tasks[`config:${config}`]=()=>api('uci','get',{config});
+  for(const config of ['wireless','network','system','firewall','dhcp','ezmesh','repacd','aeiRebootTimer','aeiWiFiTimer','ddns'])tasks[`config:${config}`]=()=>api('uci','get',{config});
  }
  const results=await pool(tasks,3);
  for(const [key,result] of Object.entries(results)){
@@ -617,6 +657,11 @@ document.addEventListener('click',async event=>{
   else if(action==='review-cancel')$('#review-dialog').close();
   else if(action==='guest-plan')prepareGuest();
   else if(action==='scan')await runScan(Number(el.dataset.band));
+  else if(action==='rf-toggle'||action==='rf-delete'){
+   rfGuard();const kind=el.dataset.kind,row=rfRows(kind).find(r=>String(r._idx??'')===el.dataset.idx);if(!row||!RF[kind])throw new Error('Rule not found. Refresh and try again.');
+   const remove=action==='rf-delete',change=remove?{...row,_method:'del'}:{...row,enabled:flip(row.enabled),_method:'update'};
+   await rfConfirm(remove?'Remove this rule?':'Change this rule?',remove?'The rule is deleted.':`The rule is turned ${truthy(row.enabled)?'off':'on'}.`,()=>rfSaveList(kind,[change]));
+  }
   else if(action==='block'){if(state.pending)throw new Error('Finish the confirmation window first.');const mac=el.dataset.mac;await confirmAction(`Block ${nameOf(mac)||mac}?`,'The device is added to the block list of every client Wi-Fi network in your review draft. Nothing changes until you review and apply; the 90-second rollback still protects the change.',async()=>{setBlocked(mac,true);render();toast('Block added to your review draft.');});}
   else if(action==='unblock'){if(state.pending)throw new Error('Finish the confirmation window first.');setBlocked(el.dataset.mac,false);render();toast('Unblock added to your review draft.');}
   else if(action==='rename'){const mac=normMac(el.dataset.mac);await confirmAction('Name this device',`${mac}. Leave the name empty to remove it. Names are saved on the access point.`,async value=>{const r=await backend('names_set',{mac,name:value.trim()});state.names=r.names&&!Array.isArray(r.names)?r.names:{};render();toast(value.trim()?'Device name saved.':'Device name removed.');},{prompt:{value:nameOf(mac),placeholder:'Device name',maxlength:32}});}
@@ -690,6 +735,42 @@ $('#page').addEventListener('submit',async event=>{
   }else if(form.id==='diagnostic-form'){
    state.diagOutput='';$('#diagnostic-output').hidden=false;$('#diagnostic-output').textContent=data.tool.startsWith('traceroute')?'Tracing the route… this takes up to 25 seconds.':'Running bounded network check…';
    const result=await backend('diagnostic',{tool:data.tool,host:data.host},40000);state.diagOutput=result.output||'No output.';if($('#diagnostic-output'))$('#diagnostic-output').textContent=state.diagOutput;
+  }else if(form.id==='rf-portfwd-form'){
+   rfGuard();const ports=v=>/^\d{1,5}(-\d{1,5})?$/.test(v)&&v.split('-').every(x=>Number(x)>=1&&Number(x)<=65535);
+   if(!ports(data.src_dport.trim())||!/^\d{1,5}$/.test(data.dest_port.trim())||!ports(data.dest_port.trim()))throw new Error('Use ports from 1–65535; the external port can be a range such as 8000-8100.');
+   if(!validIPv4(data.dest_ip.trim()))throw new Error('Enter the device’s IPv4 address.');
+   const row={name:`${Date.now()}_${Math.floor(Math.random()*10000001)}`,enabled:true,proto:data.proto,src_dport:data.src_dport.trim(),dest_port:data.dest_port.trim(),dest_ip:data.dest_ip.trim(),_idx:'',_method:'add'};
+   await rfConfirm('Add this port forward?',`${row.proto.toUpperCase()} ${row.src_dport} → ${row.dest_ip}:${row.dest_port}.`,async()=>{await rfSaveList('portfwd',[row]);form.reset();});
+  }else if(form.id==='rf-parental-form'){
+   rfGuard();const days=weekdays.filter(d=>data[d]);
+   if(!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(data.mac.trim()))throw new Error('Enter a MAC address such as aa:bb:cc:dd:ee:ff.');
+   if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(data.start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(data.stop))throw new Error('Use 24-hour times such as 22:00.');
+   if(!days.length)throw new Error('Choose at least one day.');
+   if(!data.name.trim()||/[\x00-\x1f<>]/.test(data.name))throw new Error('Give the rule a short name.');
+   const row={name:data.name.trim(),enabled:true,mac:data.mac.trim().toLowerCase(),start:data.start,stop:data.stop,weekdays:days,_idx:'',_method:'add'};
+   await rfConfirm('Add this parental control rule?',`${row.name}: ${row.mac} blocked ${row.start}–${row.stop} on ${days.join(', ')}.`,async()=>{await rfSaveList('parental',[row]);form.reset();});
+  }else if(form.id==='rf-website-form'){
+   rfGuard();const site=data.website.trim().toLowerCase(),ips=(data.ip||'ALL').trim().split(/[\s,]+/).filter(Boolean);
+   if(!/^(?=.{1,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/.test(site))throw new Error('Enter a website name such as example.com.');
+   if(!(ips.length===1&&ips[0].toUpperCase()==='ALL')&&!ips.every(validIPv4))throw new Error('Use ALL, or device IPv4 addresses separated by spaces.');
+   const row={website:site,ip:ips[0].toUpperCase()==='ALL'?['ALL']:ips,_method:'add'};
+   await rfConfirm('Block this website?',`${site} for ${row.ip.join(', ')}.`,async()=>{await rfSaveList('website',[row]);form.reset();});
+  }else if(form.id==='rf-dhcp-form'){
+   rfGuard();if(!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(data.mac.trim()))throw new Error('Enter a MAC address such as aa:bb:cc:dd:ee:ff.');
+   if(!validIPv4(data.ip.trim()))throw new Error('Enter an IPv4 address.');
+   const row={mac:data.mac.trim().toLowerCase(),ip:data.ip.trim(),_idx:'',_method:'add'};
+   await rfConfirm('Add this reservation?',`${row.mac} always gets ${row.ip}.`,async()=>{await rfSaveList('dhcpres',[row]);form.reset();});
+  }else if(form.id==='rf-dmz-form'){
+   rfGuard();const on=!!data.enabled,ip=(data.dest_ip||'').trim();
+   // The firmware rejects any DMZ change without a valid address, even turning it off.
+   if(!validIPv4(ip))throw new Error(on?'Enter the DMZ device’s IPv4 address.':'Keep a valid IPv4 address in the field; the firmware needs one even to turn the DMZ off.');
+   await rfConfirm(on?'Turn on the DMZ host?':'Turn off the DMZ host?',on?`Every unrequested connection from the internet goes to ${ip}.`:'The DMZ host is removed.',async()=>{const r=await api('data_repo.weboui','dmz_set',{dmz_v4:{...(state.data.dmz?.dmz_v4||{}),enabled:on,dest_ip:ip}},60000);if(r?.status===false)throw new Error('The firmware rejected the change.');state.data.dmz=await api('data_repo.weboui','dmz_get');render();});
+  }else if(form.id==='rf-upnp-form'){
+   rfGuard();const on=!!data.enabled;
+   await rfConfirm(on?'Turn on UPnP?':'Turn off UPnP?',on?'Devices on your network can open ports on the WAN side without asking.':'Devices can no longer open ports themselves.',async()=>{const r=await api('data_repo.weboui','upnpd_set',{config:{enabled:on}},60000);if(r?.status===false)throw new Error('The firmware rejected the change.');state.data.upnpd=await api('data_repo.weboui','upnpd_get');render();});
+  }else if(form.id==='rf-alg-form'){
+   rfGuard();const values=Object.fromEntries(['ftp','tftp','sip','h323','pptp','rtsp','l2tp','ipsec'].map(k=>[k,data[k]?'1':'0']));
+   await rfConfirm('Save the protocol helpers?',`On: ${Object.entries(values).filter(([,v])=>v==='1').map(([k])=>k.toUpperCase()).join(', ')||'none'}.`,async()=>{const r=await api('alg','set',values,60000);if(r?.status===false)throw new Error('The firmware rejected the change.');state.data.alg=await api('alg','get');render();});
   }else if(form.id==='block-form'){
    if(state.pending)throw new Error('Finish the confirmation window first.');setBlocked(data.mac.trim(),true);form.reset();render();toast('Block added to your review draft.');
   }else if(form.id==='capture-form'){

@@ -39,6 +39,7 @@
 !owner-studio/build.py
 !owner-studio/check-apply.mjs
 !owner-studio/check-browser.mjs
+!owner-studio/check-router-mode.mjs
 !owner-studio/check-core.mjs
 !owner-studio/check-live.py
 !owner-studio/check-scheduler.lua
