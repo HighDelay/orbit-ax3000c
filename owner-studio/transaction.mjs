@@ -4,6 +4,8 @@ export function hasChanges(result){return Object.values(result?.changes||{}).som
 
 // All writes stay in this session's UCI staging area until a reviewed apply.
 // The router owns the rollback timer; closing the tab does not cancel it.
+const sortedValues=v=>Object.fromEntries(Object.entries(v||{}).sort(([a],[b])=>a<b?-1:1).map(([k,x])=>[k,Array.isArray(x)?x.map(String):String(x)]));
+const sameValues=(a,b)=>equal(sortedValues(a),sortedValues(b));
 export async function stageAndApply(call, changes, {onPending=()=>{}, maintenance=async()=>false}={}) {
  if(!changes.length)throw new Error('There are no changes to apply.');
  if(changes.some(x=>x.error))throw new Error('Correct the highlighted values before applying.');
@@ -17,7 +19,7 @@ export async function stageAndApply(call, changes, {onPending=()=>{}, maintenanc
   if(row.option==='.create'){
    if(now)throw new Error(`The section ${row.section} already exists. Refresh before continuing.`);
   }else if(row.option==='.delete'){
-   if(!equal(meaningful(now),row.oldValue))throw new Error(`${row.label} changed elsewhere. Refresh and review again.`);
+   if(row.oldValue!==undefined&&!sameValues(meaningful(now),row.oldValue))throw new Error(`${row.label} changed elsewhere. Refresh and review again.`);
   }else if(!equal(now?.[row.option],row.oldValue))throw new Error(`${row.label} changed elsewhere. Discard this draft and refresh.`);
  }
  const staged=new Set();let applying=false;
@@ -50,8 +52,14 @@ export function subnetOverlaps(a,b,mask=24){
 
 export const localGuestSettings=Object.freeze({network:'orbitguest',isolate:'1',wsplcd_unmanaged:'1',repacd_security_unmanaged:'1',SteeringDisabled:'1',map:'0',MapBSSType:'0',mapVlanID:'0',map8021qvlan:'0',wps_pbc:'0',wps_pbc_enable:'0'});
 
-export function guestOverride(original,settings){
- const slots=String(original).split(',').map(x=>x.trim()),parts=slots[0].split(':');
+const decodeB64=value=>{try{return new TextDecoder().decode(Uint8Array.from(atob(value),c=>c.charCodeAt(0)));}catch{return null;}};
+export function guestOverride(original,settings,match){
+ // The firmware can drop a slot while its SSID is off the LAN, so find the
+ // slot by its saved SSID and recreate it at the front when it is missing.
+ const slots=String(original).split(',').map(x=>x.trim()).filter(Boolean);
+ let index=match===undefined?0:slots.findIndex(x=>decodeB64(x.split(':')[3]??'')===String(match));
+ if(index<0){slots.unshift(['0','0','0','','',settings.auth||'0x0020','0','1'].join(':'));index=0;}
+ const parts=(slots[index]||'').split(':');
  if(parts.length!==8)throw new Error('The vendor guest template changed; refresh before editing.');
  const encode=value=>btoa(String.fromCharCode(...new TextEncoder().encode(String(value))));
  // Vendor fields: enabled, hidden, isolated, encoded SSID, encoded key,
@@ -60,7 +68,8 @@ export function guestOverride(original,settings){
  for(const [option,index] of [['hidden',1],['isolate',2],['ieee80211r',7]])if(settings[option]!==undefined)parts[index]=settings[option];
  if(settings.ssid!==undefined)parts[3]=encode(settings.ssid);
  if(settings.key!==undefined)parts[4]=encode(settings.key);
- slots[0]=parts.join(':');return slots.join(', ');
+ if(settings.auth)parts[5]=settings.auth;
+ slots[index]=parts.join(':');return slots.join(', ');
 }
 
 // Guest traffic is routed into the existing LAN uplink, with private and

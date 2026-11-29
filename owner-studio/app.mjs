@@ -170,10 +170,11 @@ function syncPrimary(section,option,value){
 function syncGuest(section){
  const i=guest.indexOf(section);if(i<0||!state.config.repacd)return;
  const option=i?'AdditionalFHOverride5G':'AdditionalFHOverride2G';
- const original=cfg('repacd','MAPConfig')[option];if(!original)return;
+ const original=cfg('repacd','MAPConfig')[option];if(original===undefined)return;
  const w=cfg('wireless',section),get=o=>val('wireless',section,o,w[o]);
  const settings=Object.fromEntries(['network','disabled','hidden','isolate','ssid','key','ieee80211r'].map(o=>[o,get(o)]));
- setChange('repacd','MAPConfig',option,guestOverride(original,settings),`Mesh copy · ${i?'5':'2.4'} GHz extra SSID`);
+ settings.auth=SECURITY[securityOf(section)]?.auth;
+ setChange('repacd','MAPConfig',option,guestOverride(original,settings,w.ssid),`Mesh copy · ${i?'5':'2.4'} GHz extra SSID`);
  const row=draft.changes.get(`repacd/MAPConfig/${option}`);if(row)row.secret=true;
 }
 $('#page-actions').addEventListener('input',event=>{if(event.target.id==='client-search'){state.search=event.target.value;const t=$('#client-table');if(t)t.innerHTML=clientTable();const w=$('#wired-table');if(w)w.innerHTML=wiredTable();if(state.page==='clients'&&state.tabs.clients==='connections')render();}});
@@ -415,7 +416,7 @@ function wifi(){
  if(state.wifiTab==='guest'){
   const isolated=!!cfg('network','orbitguest')['.type'];
   content=banner('Extra SSIDs share your main LAN unless moved to an isolated guest network. Wireless client isolation alone does not block access to wired devices.',true)+
-   panel('Isolated guest network',isolated?'A guest bridge is configured. Verify guest connectivity before trusting isolation.':'A local IPv4 guest network on 192.168.50.0/24',`<p class="mini-info first">Creates a separate network with DHCP, DNS and Internet access. Blocks access to the access point and private networks. Guest IPv6 is disabled.</p>${isolated?`<div class="detail-list">${detail('Guest gateway',h(cfg('network','orbitguest').ipaddr))}${detail('Guest IPv6',badge('Disabled','neutral'))}</div>`:`<div class="modal-actions start">${btn('Prepare guest network','guest-plan','primary','','layers')}</div>`}<p class="mini-info">Then set passwords, enable the guest SSIDs and review the changes.</p>`,'','','layers')+`<div class="two-col">${guest.map((s,i)=>ssidSettings(s,i,true)).join('')}</div>`;
+   panel('Isolated guest network',isolated?'A guest bridge is configured. Verify guest connectivity before trusting isolation.':'A local IPv4 guest network on 192.168.50.0/24',`<p class="mini-info first">Creates a separate network with DHCP, DNS and Internet access. Blocks access to the access point and private networks. Guest IPv6 is disabled.</p>${banner('Experimental. Applying it restarts every Wi-Fi network and the mesh services. In testing on this firmware the main network kept dropping until the guest network was removed again.',true)}${isolated?`<div class="detail-list">${detail('Guest gateway',h(cfg('network','orbitguest').ipaddr))}${detail('Guest IPv6',badge('Disabled','neutral'))}</div><div class="modal-actions start">${btn('Remove guest network','guest-remove','danger','','x')}</div>`:`<div class="modal-actions start">${btn('Prepare guest network','guest-plan','primary','','layers')}</div>`}<p class="mini-info">Then set passwords, enable the guest SSIDs and review the changes.</p>`,'','','layers')+`<div class="two-col">${guest.map((s,i)=>ssidSettings(s,i,true)).join('')}</div>`;
  }
  if(state.wifiTab==='mesh')content=meshSettings();
  if(state.wifiTab==='nearby')content=`<div class="two-col">${[0,1].map(channelLoadPanel).join('')}</div>`+banner('Channel load above comes from the firmware’s own background scan and costs nothing. A manual scan lists the networks around you, but makes the radio briefly listen on other channels: clients on that band, and mesh backhaul on 5 GHz, can pause for a few seconds.')+`<div class="two-col">${[0,1].map(nearbyBand).join('')}</div>`;
@@ -610,7 +611,7 @@ function render(){
  if(!state.authenticated)return;
  const b=state.data.board;if(b){$('#device-name').textContent=b.hostname||'AX3000C';$('#device-address').textContent=`${address()} · ${firmware()}`;}
  const view={overview,wifi,clients:clientsView,network,firewall,diagnostics,system};
- try{$('#page').innerHTML=view[state.page]();}catch(error){$('#page').innerHTML=banner(`This view could not load: ${h(error.message)}`,true);console.error(error);}
+ try{$('#page').innerHTML=(['wifi','network','firewall','system','diagnostics'].includes(state.page)?lastAppliedBar():'')+view[state.page]();}catch(error){$('#page').innerHTML=banner(`This view could not load: ${h(error.message)}`,true);console.error(error);}
  const errors=Object.entries(state.errors);if(errors.length)$('#page').insertAdjacentHTML('afterbegin',banner(`Some data is unavailable: ${errors.map(([k,v])=>`${h(k)} (${h(v)})`).join(' · ')}`,true));
  updateDraftBar();updatePending();
 }
@@ -747,6 +748,29 @@ function review(){
  state.pending={...value,sid:state.sid,...(value.kind==='settings'&&proto==='static'&&validIPv4(newIP)&&newIP!==location.hostname?{reconnect:newIP}:{} )};
  sessionStorage.setItem('orbit_pending',JSON.stringify(state.pending));updatePending();
 }
+// After "Keep changes" the exact reverse of the kept draft is remembered in
+// this browser, so it can be staged later and applied with the usual
+// 90-second rollback. Only Orbit's reviewed drafts are covered.
+function rememberApplied(rows){
+ if(!rows.length)return;
+ const inverse=rows.map(r=>r.option==='.create'?{config:r.config,section:r.section,option:'.delete',oldValue:meaningful(r.newValue.values),newValue:undefined,label:`Remove ${r.label}`}
+  :r.option==='.delete'?{config:r.config,section:r.section,option:'.create',oldValue:undefined,newValue:{type:cfg(r.config,r.section)['.type'],values:r.oldValue},label:`Restore ${r.label}`}
+  :{config:r.config,section:r.section,option:r.option,oldValue:r.newValue,newValue:r.oldValue,label:r.label}).reverse();
+ if(inverse.some(r=>r.option==='.create'&&!r.newValue.type))return;
+ localStorage.setItem('orbit_last_applied',JSON.stringify({time:Date.now(),count:rows.length,rows:inverse}));
+}
+function lastApplied(){try{const v=JSON.parse(localStorage.getItem('orbit_last_applied')||'null');return v&&Date.now()-v.time<7*86400000?v:null;}catch{return null;}}
+function stageLastRevert(){
+ const last=lastApplied();if(!last)throw new Error('There is no kept change to revert.');
+ if(state.pending)throw new Error('Finish the confirmation window first.');
+ if(draft.list().length)throw new Error('Apply or discard the current draft first.');
+ for(const r of last.rows){draft.set(r.config,r.section,r.option,r.oldValue,r.newValue,`Revert · ${r.label}`);const row=draft.changes.get([r.config,r.section,r.option].join('/'));if(row&&(/key|password|Override/i.test(r.option)))row.secret=true;}
+ updateDraftBar();render();$('#review-button').click();
+}
+function lastAppliedBar(){
+ const last=lastApplied();if(!last||state.pending||draft.list().length)return '';
+ return `<div class="last-change"><span class="last-icon">${icon('refresh')}</span><div><strong>Kept ${h(new Date(last.time).toLocaleString())}</strong><small>${last.count} setting${last.count===1?'':'s'}. Reverting stages the previous values for review, with the 90-second rollback.</small></div>${btn('Revert…','last-revert','compact','','refresh')}${btn('Dismiss','last-dismiss','quiet compact')}</div>`;
+}
 function clearPending(){state.pending=null;sessionStorage.removeItem('orbit_pending');$('#pending-banner').hidden=true;}
 function updatePending(){
  const p=state.pending,el=$('#pending-banner');
@@ -818,6 +842,28 @@ async function copyText(text){
  const ok=document.execCommand('copy');area.remove();if(!ok)throw new Error('Copy is blocked by this browser. Use Show and copy it manually.');
 }
 function addCreate(row){draft.set(row.config,row.section,row.option,row.oldValue,row.newValue,row.label);}
+// Stock values of the extra SSIDs on this firmware, restored when the
+// isolated guest network is removed.
+const STOCK_GUEST={network:'lan',isolate:undefined,wsplcd_unmanaged:undefined,repacd_security_unmanaged:undefined,SteeringDisabled:'0',map:'3',MapBSSType:'32',mapVlanID:undefined,map8021qvlan:'10',wps_pbc:undefined,wps_pbc_enable:undefined,disabled:'1'};
+function removeGuest(){
+ if(state.pending)throw new Error('Finish the confirmation window first.');
+ const snapshot=new Map(draft.changes);
+ try{
+  const sections=[['network','orbitguest'],['dhcp','orbitguest'],...entries('firewall').filter(([id])=>/^orbitguest(_|$)/.test(id)).map(([id])=>['firewall',id])];
+  for(const [c,s] of sections)if(cfg(c,s)['.type'])draft.set(c,s,'.delete',meaningful(cfg(c,s)),undefined,`Remove ${c} ${s}`);
+  const lanZone=entries('firewall').find(([,r])=>r['.type']==='zone'&&list(r.network).includes('lan'));
+  if(lanZone){const [id,z]=lanZone,src=list(z.masq_src);
+   if(src.includes('192.168.50.0/24')){const rest=src.filter(x=>x!=='192.168.50.0/24');
+    if(rest.length)setChange('firewall',id,'masq_src',rest,'Uplink NAT without the guest subnet');
+    else{setChange('firewall',id,'masq_src',undefined,'Remove guest-only NAT list');setChange('firewall',id,'masq',undefined,'Remove NAT added for guests');}}}
+  for(const section of guest){
+   if(cfg('wireless',section).network!=='orbitguest')continue;
+   for(const [o,v] of Object.entries(STOCK_GUEST))setChange('wireless',section,o,v,`${section===guest[0]?'2.4':'5'} GHz extra SSID · back to main LAN (${o})`);
+   syncGuest(section);
+  }
+ }catch(error){draft.changes=snapshot;updateDraftBar();throw error;}
+ updateDraftBar();render();toast('Guest network removal added to the draft. Review and apply it.');
+}
 function prepareGuest(){
  const snapshot=new Map(draft.changes);
  try{prepareGuestRows();}catch(error){draft.changes=snapshot;updateDraftBar();throw error;}
@@ -854,6 +900,9 @@ document.addEventListener('click',async event=>{
   else if(action==='page-tab'){state.tabs[el.dataset.page]=el.dataset.tab;sessionStorage.setItem('orbit_tabs',JSON.stringify(state.tabs));render();enter();}
   else if(action==='review-cancel')$('#review-dialog').close();
   else if(action==='guest-plan')prepareGuest();
+  else if(action==='guest-remove')removeGuest();
+  else if(action==='last-revert')stageLastRevert();
+  else if(action==='last-dismiss'){localStorage.removeItem('orbit_last_applied');render();}
   else if(action==='scan')await runScan(Number(el.dataset.band));
   else if(action==='rf-toggle'||action==='rf-delete'){
    rfGuard();const kind=el.dataset.kind,row=rfRows(kind).find(r=>String(r._idx??'')===el.dataset.idx);if(!row||!RF[kind])throw new Error('Rule not found. Refresh and try again.');
@@ -896,7 +945,7 @@ document.addEventListener('click',async event=>{
    finally{busy(false);}
   }else if(action==='confirm'||action==='rollback'){
    if(!state.pending||state.pending.kind!=='settings')return;
-   await rpc(state.pending.sid,'uci',action==='confirm'?'confirm':'rollback');if(action==='rollback')for(const config of state.pending.configs||[])await rpc(state.pending.sid,'uci','revert',{config});clearPending();draft.clear();await refresh(true);toast(action==='confirm'?'Changes retained.':'Previous configuration restored.');
+   await rpc(state.pending.sid,'uci',action==='confirm'?'confirm':'rollback');if(action==='confirm')rememberApplied(draft.list());if(action==='rollback')for(const config of state.pending.configs||[])await rpc(state.pending.sid,'uci','revert',{config});clearPending();draft.clear();await refresh(true);toast(action==='confirm'?'Changes retained.':'Previous configuration restored.');
   }else if(action==='rule-toggle'){
    const r=cfg('firewall',el.dataset.section);if(!String(r.name).startsWith('Orbit:'))throw new Error('This rule is protected.');setChange('firewall',el.dataset.section,'enabled',r.enabled==='0'?'1':'0',`${r.name} · enabled`);updateDraftBar();toast('Rule change added to draft.');
   }else if(action==='rule-delete'){
@@ -1010,7 +1059,7 @@ $$('[data-icon]').forEach(el=>el.insertAdjacentHTML('afterbegin',icon(el.dataset
 const setTheme=theme=>{document.documentElement.dataset.theme=theme;localStorage.setItem('orbit_theme',theme);$('#theme-button').innerHTML=icon(theme==='dark'?'sun':'moon');$('#theme-button').setAttribute('aria-label',`Switch to ${theme==='dark'?'light':'dark'} theme`);};
 setTheme(localStorage.getItem('orbit_theme')||'dark');
 $('#theme-button').addEventListener('click',()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark'));
-$('#logout-button').addEventListener('click',async()=>{if(state.pending)return toast('Finish the confirmation or SSH window before signing out.',true);await api('session','destroy').catch(()=>{});sessionStorage.removeItem('orbit_sid');if(sessionStorage.getItem('sid')===state.sid)sessionStorage.removeItem('sid');state.sid='';draft.clear();state.config={};state.data={};$('#page').innerHTML='';showLogin();});
+$('#logout-button').addEventListener('click',async()=>{if(state.pending)return toast('Finish the confirmation or SSH window before signing out.',true);localStorage.removeItem('orbit_last_applied');await api('session','destroy').catch(()=>{});sessionStorage.removeItem('orbit_sid');if(sessionStorage.getItem('sid')===state.sid)sessionStorage.removeItem('sid');state.sid='';draft.clear();state.config={};state.data={};$('#page').innerHTML='';showLogin();});
 function enter(){const el=$('#page');el.classList.remove('entering');void el.offsetWidth;el.classList.add('entering');clearTimeout(enter.timer);enter.timer=setTimeout(()=>el.classList.remove('entering'),600);}
 function navigate(){state.page=pages[location.hash.slice(1)]?location.hash.slice(1):'overview';closeMenu();render();enter();if(state.authenticated&&['diagnostics','system'].includes(state.page))refresh(true);}
 window.addEventListener('hashchange',navigate);

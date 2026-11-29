@@ -53,6 +53,15 @@ check('Isolated SSIDs cannot be cloned back into the main mesh LAN',()=>{
  assert.equal(new TextDecoder().decode(Uint8Array.from(atob(first[3]),x=>x.charCodeAt(0))),'Guest 🌸');
  assert.equal(guestOverride(original,{disabled:'0',network:'lan'}).split(':')[0],'1');
 });
+check('Guest mesh copies are matched by SSID and recreated when the firmware dropped them',()=>{
+ const enc=v=>btoa(v),hotspot=`0:0:0:${enc('Hotspot')}:${enc('1234567890')}:0x0060:0:1`,guestSlot=`0:0:0:${enc('Guest')}:${enc('1234567890')}:0x0020:0:1`;
+ // Matched slot is edited in place, other slots untouched.
+ let r=guestOverride(`${hotspot}, ${guestSlot}`,{ssid:'Guest2',auth:'0x0060'},'Guest').split(', ');
+ assert.equal(r[0],hotspot);assert.equal(atob(r[1].split(':')[3]),'Guest2');assert.equal(r[1].split(':')[5],'0x0060');
+ // Missing slot is recreated at the front instead of overwriting the hotspot.
+ r=guestOverride(hotspot,{network:'lan',disabled:'1',ssid:'Guest',key:'k',isolate:'0',hidden:'0',ieee80211r:'1',auth:'0x0020'},'Guest').split(', ');
+ assert.equal(r.length,2);assert.equal(r[1],hotspot);assert.deepEqual(r[0].split(':').map((x,i)=>i===3||i===4?atob(x):x),['0','0','0','Guest','k','0x0020','0','1']);
+});
 
 const rows=[{config:'system',section:'main',option:'hostname',oldValue:'ap',newValue:'new-ap',label:'Hostname'}];
 function fake({staged=false,conflict=false,failSet=false,failApply=false}={}){
