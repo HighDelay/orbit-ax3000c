@@ -465,3 +465,11 @@ input[type=file]::file-selector-button{font:inherit;font-size:12px;font-weight:5
 .load-bars .channel-bar.own .bar{background:var(--accent)}
 .remotes small{display:block;margin-top:2px;color:var(--muted)}
 .panel-note{padding:0 20px 16px}
+.separate-switch .panel-body{padding:14px 20px}
+.separate-switch .field-row{border:0;padding:0}
+.security-select.dirty{border-color:var(--accent);background:var(--accent-soft)}
+.row-between{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.row-between .mini-info{margin:0}
+.empty-state.stacked{flex-direction:column;text-align:center;gap:12px;padding:28px 20px}
+.empty-state.stacked span{max-width:560px}
+.rec-foot{margin-top:10px}

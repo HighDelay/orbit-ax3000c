@@ -65,6 +65,18 @@ try{
  pass('Radio airtime and firmware channel load come from EasyMesh data elements without a scan');
  await nav('clients');await ptab(page,'clients:connections');await page.waitForFunction(()=>document.querySelectorAll('#page tbody tr').length>0,null,{timeout:20000});
  assert((await page.locator('#page').innerText()).includes('Active connections'));pass('Active connections are grouped by local device');
+ await nav('wifi');await page.locator('[data-action="wifi-tab"][data-tab="primary"]').click();await page.waitForTimeout(400);
+ assert.equal(await page.locator('select.security-select').count(),1);await page.locator('select.security-select').selectOption('transition');await page.waitForTimeout(300);
+ const sec=await review();for(const k of ['/ sae','FHOverrideAuthType2G','FHOverrideAuthType5G','0x0060'])assert(sec.includes(k),k);assert.equal((sec.match(/\/ encryption|\/ sae\b/g)||[]).length>=2,true);await discard();
+ await page.locator('#separate-ssid').check({force:true});await page.waitForTimeout(300);assert.equal(await page.locator('select.security-select').count(),2);
+ await page.locator('select.security-select').nth(1).selectOption('wpa3');const one=await review();assert(one.includes('FHOverrideAuthType5G'));assert(!one.includes('FHOverrideAuthType2G'));await discard();
+ await page.locator('#separate-ssid').uncheck({force:true});await page.waitForTimeout(300);assert.equal(await page.locator('#change-bar').isVisible(),false);
+ pass('Security mode changes both bands and the mesh copy; separate names edit one band');
+ await nav('diagnostics');await ptab(page,'diagnostics:health');
+ const recText=await page.locator('#page').innerText();
+ if(recText.includes('built-in traffic recorder')){await page.locator('[data-action="rec-enable"]').click();const rec=await review();for(const k of ['interface / enable','eth0, eth1, ath0, ath1, br-lan','rrdtool / enable'])assert(rec.includes(k),k);await discard();}
+ else assert(await page.locator('#rec-res').count()===1);
+ pass('Recorded traffic uses the firmware recorder through a reviewed draft');
  await page.screenshot({path:out+'administration-dark.png',fullPage:true});
  await page.locator('#theme-button').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');await nav('overview');await page.screenshot({path:out+'overview-light.png',fullPage:true});pass('Light theme uses the pink accent');
  await page.reload();await page.locator('.stat-card').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');pass('Theme preference survives reload');

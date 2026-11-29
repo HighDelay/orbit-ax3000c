@@ -5,7 +5,7 @@ import {icon,brandMark} from './icons.mjs';
 const ORBIT_VERSION='1.3';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const draft=new Draft();
-const state={sid:sessionStorage.getItem('orbit_sid')||sessionStorage.getItem('sid')||'',data:{},config:{},errors:{},page:'overview',wifiTab:'primary',logTab:'syslog',sensor:'tsens_tz_sensor2',port:'eth0',history:[],cpu:null,previous:null,loading:false,applying:false,authenticated:false,search:'',log:'',schedules:[],pending:null,scan:{},scanning:null,speedtest:null,optional:{},names:{},revealed:new Set(),diagOutput:'',tabs:JSON.parse(sessionStorage.getItem('orbit_tabs')||'{}')};
+const state={sid:sessionStorage.getItem('orbit_sid')||sessionStorage.getItem('sid')||'',data:{},config:{},errors:{},page:'overview',wifiTab:'primary',logTab:'syslog',sensor:'tsens_tz_sensor2',port:'eth0',history:[],cpu:null,previous:null,loading:false,applying:false,authenticated:false,search:'',log:'',schedules:[],pending:null,scan:{},scanning:null,speedtest:null,optional:{},names:{},separateSSID:null,rec:{res:60,dev:'eth0',data:null,time:0,loading:false,error:''},revealed:new Set(),diagOutput:'',tabs:JSON.parse(sessionStorage.getItem('orbit_tabs')||'{}')};
 try{state.pending=JSON.parse(sessionStorage.getItem('orbit_pending')||'null');}catch{}
 // Transfer a recovery session only when the owner uses the reconnect button.
 // The fragment never goes to the web server and is removed from history now.
@@ -53,7 +53,7 @@ const lan=()=>list(state.data.interfaces?.interface).find(x=>x.interface==='lan'
 const address=()=>lan()['ipv4-address']?.[0]?.address||location.hostname;
 const serviceRunning=name=>Object.values(state.data.services?.[name]?.instances||{}).some(x=>x.running);
 const api=(object,method,params={},timeout)=>rpc(state.sid,object,method,params,timeout);
-const optionalData=new Set(['dataElements','topology','conntrack','disk','speedtests','linkHistory','lanstatus','wifiadv','easymesh','speedCfg','routes4cfg','routes6cfg','opmode','alg','upnpd','ddns','portfwd','dmz','parental','website','dhcpres','remoteweb','captureStatus','nameList','config:aeiRebootTimer','config:aeiWiFiTimer','config:ddns']);
+const optionalData=new Set(['dataElements','topology','conntrack','disk','speedtests','linkHistory','lanstatus','wifiadv','easymesh','speedCfg','routes4cfg','routes6cfg','opmode','alg','upnpd','ddns','portfwd','dmz','parental','website','dhcpres','remoteweb','captureStatus','nameList','config:aeiRebootTimer','config:aeiWiFiTimer','config:ddns','config:collectd']);
 
 async function backend(action,values={},timeout=18000){
  const response=await fetch('/cgi-bin/orbit-admin',{method:'POST',headers:{'Content-Type':'application/json','X-Orbit-Request':'1'},body:JSON.stringify({sid:state.sid,action,...values}),signal:AbortSignal.timeout(timeout)});
@@ -103,6 +103,60 @@ function toggle(config,section,option,label,hint='',{inverted=false,fallback='0'
 function updateDraftBar(){const count=draft.list().length;$('#change-bar').hidden=!count;$('#change-count').textContent=`${count} pending change${count===1?'':'s'}`;document.body.style.paddingBottom=count?'85px':'';}
 function setChange(config,section,option,newValue,label){draft.set(config,section,option,cfg(config,section)[option],newValue,label);}
 function base64(value){return btoa(String.fromCharCode(...new TextEncoder().encode(String(value))));}
+// Encryption as written by the stock Wi-Fi page (encryption + sae). The mesh
+// copy uses the IEEE 1905 auth-type bitmask (0x0020 WPA2, 0x0040 SAE).
+const SECURITY={
+ transition:{encryption:'psk2+ccmp',sae:'1',auth:'0x0060',label:'WPA2/WPA3-Personal (transition)'},
+ psk2:{encryption:'psk2+ccmp',sae:'0',auth:'0x0020',label:'WPA2-Personal'},
+ wpa3:{encryption:'ccmp',sae:'1',auth:'0x0040',label:'WPA3-Personal only'},
+ mixed:{encryption:'psk-mixed+ccmp',sae:'0',auth:'0x0022',label:'WPA/WPA2-Personal (legacy)'},
+ open:{encryption:'none',sae:'0',auth:'0x0001',label:'Open (no password)'}
+};
+function securityOf(section,saved=false){
+ const get=(o,f)=>saved?(cfg('wireless',section)[o]??f):val('wireless',section,o,f);
+ const e=String(get('encryption','')),sae=String(get('sae','0'));
+ if(e==='none')return 'open';if(/^psk-mixed/.test(e))return 'mixed';if(e==='ccmp'&&sae==='1')return 'wpa3';if(/psk2/.test(e))return sae==='1'?'transition':'psk2';return '';
+}
+function setSecurity(section,mode){
+ const m=SECURITY[mode];if(!m)throw new Error('Unknown security mode.');
+ const band=primary.includes(section)||guest.includes(section)?(primary.indexOf(section)===1||guest.indexOf(section)===1?'5 GHz':'2.4 GHz'):'';
+ setChange('wireless',section,'encryption',m.encryption,`${band} security · encryption`);
+ setChange('wireless',section,'sae',m.sae,`${band} security · WPA3 SAE`);
+ const i=primary.indexOf(section);
+ if(i>=0&&state.config.repacd&&cfg('repacd','MAPConfig')[`FHOverrideAuthType${i?'5G':'2G'}`]!==undefined)setChange('repacd','MAPConfig',`FHOverrideAuthType${i?'5G':'2G'}`,m.auth,`Mesh copy · ${band} auth type`);
+ if(m.sae==='1'){const key=val('wireless',section,'key',cfg('wireless',section).key);if(key&&val('wireless',section,'sae_password')!==key)setChange('wireless',section,'sae_password',key,`${band} security · WPA3 password`);}
+ if(guest.includes(section))try{syncGuest(section);}catch(error){toast(error.message,true);}
+}
+function securityField(section){
+ const cur=securityOf(section),saved=cfg('wireless',section);
+ const opts=Object.entries(SECURITY).map(([k,m])=>`<option value="${k}" ${k===cur?'selected':''}>${h(m.label)}</option>`).join('')+(cur?'':`<option value="" selected>${h(saved.encryption||'unknown')} (saved)</option>`);
+ const dirty=draft.changes.has(`wireless/${section}/encryption`)||draft.changes.has(`wireless/${section}/sae`);
+ const note=cur==='open'?'Anyone nearby can join and see unencrypted traffic.':cur==='wpa3'?'Older phones, laptops and smart-home devices may not connect.':cur==='transition'?'WPA3 for devices that support it, WPA2 for the rest.':cur==='mixed'?'Allows the outdated WPA (TKIP) protocol; use only for very old devices.':'';
+ return `<label class="field"><span>Security</span><select class="security-select ${dirty?'dirty':''}" data-section="${h(section)}" aria-label="Security">${opts}</select><span class="field-hint">${h(note)}</span></label>`;
+}
+// Fields mirrored from 2.4 GHz to 5 GHz while both bands share one network.
+const LINKED=new Set(['ssid','key','disabled','hidden','isolate','ieee80211r','rrm','SteeringDisabled','wps_pbc_enable','wmm','beamforming','maxsta','dtim_period']);
+// Whether the saved bands already differ; drafts never change the link state.
+const bandsDiffer=()=>['ssid','key'].some(o=>String(cfg('wireless',primary[0])[o]??'')!==String(cfg('wireless',primary[1])[o]??''))||securityOf(primary[0],true)!==securityOf(primary[1],true);
+function linked(){return state.separateSSID===null?!bandsDiffer():!state.separateSSID;}
+function mirrorToFive(option,value){
+ if(!LINKED.has(option)||!linked())return;
+ const five=primary[1],label=`5 GHz · same as 2.4 GHz`;
+ if(value===undefined){draft.changes.delete(`wireless/${five}/${option}`);syncPrimary(five,option,undefined);return;}
+ setChange('wireless',five,option,value,`${label} (${option})`);syncPrimary(five,option,value);
+ if(option==='key'&&val('wireless',five,'sae','0')==='1')setChange('wireless',five,'sae_password',value,`${label} (WPA3 password)`);
+}
+function toggleSeparate(separate){
+ state.separateSSID=separate;
+ if(!separate&&(bandsDiffer()||['ssid','key'].some(o=>val('wireless',primary[0],o)!==val('wireless',primary[1],o))||securityOf(primary[0])!==securityOf(primary[1]))){
+  // Joining the bands: 5 GHz takes the 2.4 GHz name, password and security.
+  const two=cfg('wireless',primary[0]);
+  for(const o of ['ssid','key'])if(val('wireless',primary[0],o,two[o])!==val('wireless',primary[1],o))mirrorToFive(o,val('wireless',primary[0],o,two[o]));
+  if(securityOf(primary[0]))setSecurity(primary[1],securityOf(primary[0]));
+  toast('5 GHz will use the 2.4 GHz name, password and security. Review to apply.');
+ }
+ updateDraftBar();render();
+}
 function syncPrimary(section,option,value){
  const i=primary.indexOf(section);if(i<0||!state.config.repacd)return;
  const suffix=i?'5G':'2G',map={ssid:`FHOverrideSSID${suffix}`,key:`FHOverrideKey${suffix}`,hidden:`FHOverrideHidden${suffix}`,isolate:`FHOverrideIsolate${suffix}`,ieee80211r:`FHOverrideIeee80211r${suffix}`,disabled:`FHOverrideEnabled${suffix}`};
@@ -129,20 +183,28 @@ $('#page').addEventListener('input',event=>{
 });
 $('#page').addEventListener('change',event=>{
  const el=event.target;if(el.dataset.config)handleField(el);
+ if(el.classList.contains('security-select')&&el.value){
+  if(state.pending){toast('Finish the confirmation window first.',true);render();return;}
+  setSecurity(el.dataset.section,el.value);if(el.dataset.section===primary[0]&&linked())setSecurity(primary[1],el.value);
+  updateDraftBar();render();
+ }
+ if(el.id==='separate-ssid'){toggleSeparate(el.checked);return;}
  if(el.id==='traffic-port'){state.port=el.value;render();}
+ if(el.id==='rec-dev'||el.id==='rec-res'){state.rec[el.id==='rec-dev'?'dev':'res']=el.id==='rec-res'?Number(el.value):el.value;state.rec.error='';render();}
  if(el.id==='history-sensor'){state.sensor=el.value;refreshHistory();}
 });
 function handleField(el){
  const {config,section,option,label}=el.dataset;
  let value=el.type==='checkbox'?(el.checked?'1':'0'):el.dataset.list?el.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean):el.value;
  if(el.dataset.inverted)value=value==='1'?'0':'1';
- if(el.dataset.secret&&!value){draft.changes.delete([config,section,option].join('/'));if(option==='key'){draft.changes.delete([config,section,'sae_password'].join('/'));syncPrimary(section,option,cfg(config,section).key);if(guest.includes(section))syncGuest(section);}updateDraftBar();return;}
+ if(el.dataset.secret&&!value){draft.changes.delete([config,section,option].join('/'));if(option==='key'){draft.changes.delete([config,section,'sae_password'].join('/'));if(section===primary[0]&&linked()){draft.changes.delete(`wireless/${primary[1]}/key`);draft.changes.delete(`wireless/${primary[1]}/sae_password`);syncPrimary(primary[1],'key',undefined);}syncPrimary(section,option,cfg(config,section).key);if(guest.includes(section))syncGuest(section);}updateDraftBar();return;}
  if(cfg(config,section)[option]===undefined&&String(value)===el.dataset.default)value=undefined;
  setChange(config,section,option,value,label);
  if(config==='wireless'){
   if(/^wifi[01]$/.test(section)&&option==='bintval'){if(value===undefined)draft.changes.delete(`wireless/${section}/beacon_int`);else setChange('wireless',section,'beacon_int',value,`${label} · firmware copy`);}
   syncPrimary(section,option,value);
-  if(option==='key'&&cfg(config,section).sae==='1')setChange(config,section,'sae_password',value,`${label} · WPA3`);
+  if(option==='key'&&val(config,section,'sae','0')==='1')setChange(config,section,'sae_password',value,`${label} · WPA3`);
+  if(section===primary[0])mirrorToFive(option,value);
   if(guest.includes(section))try{syncGuest(section);}catch(error){toast(error.message,true);}
  }
  const error=draft.changes.get([config,section,option].join('/'))?.error||'';
@@ -260,9 +322,9 @@ function radioSettings(i){
  const section=`wifi${i}`,w=cfg('wireless',section),b=i?'5':'2.4',blocked=new Set(String(cfg('wireless',primary[i]).channel_block_list||'').split(/[,\s]+/)),channels=list(state.data[i?'channels5':'channels24']?.results).filter(c=>!c.restricted&&!blocked.has(String(c.channel)));
  return panel(`${b} GHz radio`,'Channel and width changes briefly interrupt this band.',`<div class="form-grid">${field('wireless',section,'channel','Channel',{options:[['auto','Automatic'],...channels.map(c=>[String(c.channel),`Channel ${c.channel}${i&&c.channel>=52&&c.channel<=144?' · DFS':''}`])]})}${field('wireless',section,'htmode','Channel width',{options:(i?[20,40,80,160]:[20,40]).map(n=>[`HT${n}`,`${n} MHz`])})}${field('wireless',section,'txpower','Transmit power',{options:[['','Firmware default'],...list(state.data[i?'powers5':'powers24']?.results).map(x=>[String(x.dbm*100),`${x.dbm} dBm · ${x.mw} mW`])],hint:''})}${field('wireless',section,'bintval','Beacon interval (TU)',{type:'number',fallback:'100',min:40,max:1000,hint:'100 TU is about 102 ms.'})}</div><p class="mini-info">Regulatory profile: ${h(w.country||'firmware default')}. DFS channels can need a radar scan before becoming available. The 5 GHz radio also carries mesh backhaul traffic.</p>${radioAdvanced(i)}`,badge(width(state.data[i?'radio5':'radio24']?.htmode||w.htmode)),'','wifi');
 }
-function ssidSettings(section,i,isGuest=false){
+function ssidSettings(section,i,isGuest=false,both=false){
  const w=cfg('wireless',section);if(!w['.type'])return banner('This firmware no longer has the expected SSID section. Refresh before editing.',true);
- return panel(`${i?'5':'2.4'} GHz ${isGuest?'extra SSID':'network'}`,`Security: ${h(w.encryption||'—')}${w.sae==='1'?' + WPA3 SAE':''}`,`${toggle('wireless',section,'disabled','Network enabled','',{inverted:true})}<div class="form-grid" style="margin-top:18px">${field('wireless',section,'ssid','Network name (SSID)')}${field('wireless',section,'key','New Wi-Fi password',{secret:true,hint:'Leave blank to keep the current password.'})}${w.key?`<div class="key-row wide"><span class="muted">Current password</span><span class="mono key-value">${state.revealed.has(section)?h(w.key):'••••••••••'}</span>${btn(state.revealed.has(section)?'Hide':'Show','reveal-key','quiet compact',`data-section="${h(section)}"`,'eye')}${btn('Copy','copy-key','quiet compact',`data-section="${h(section)}"`)}</div>`:''}${field('wireless',section,'maxsta','Maximum clients',{type:'number',fallback:'0',hint:'0 uses the firmware default.',min:0,max:512})}${field('wireless',section,'dtim_period','DTIM period',{type:'number',fallback:'1',min:1,max:255})}</div><div class="section-label">Visibility & roaming</div>${toggle('wireless',section,'hidden','Hide network name','Hiding the SSID does not provide encryption.')}${toggle('wireless',section,'isolate','Wireless client isolation','Separates wireless clients on this virtual interface; LAN routing is a separate policy.')}${toggle('wireless',section,'ieee80211r','Fast roaming · 802.11r','Older clients can be incompatible. Main SSIDs share mobility domain A1A1.')}${toggle('wireless',section,'rrm','Neighbor reports · 802.11k','Helps compatible clients discover nearby access points.')}${toggle('wireless',section,'SteeringDisabled','Allow band steering','Actual steering depends on the mesh controller and client support.',{inverted:true})}${toggle('wireless',section,'wps_pbc_enable','WPS push button','Allow push-button WPS pairing.')}${toggle('wireless',section,'wmm','Wi-Fi multimedia · WMM','Keep enabled for modern high-throughput Wi-Fi.',{fallback:'1'})}${toggle('wireless',section,'beamforming','Beamforming','Focus the wireless signal toward connected devices.',{fallback:'1'})}`,badge(isGuest?(w.network==='orbitguest'?'Isolated subnet':'Shared LAN'):'WPA2 · local',isGuest&&w.network!=='orbitguest'?'warn':''),'',isGuest?'layers':'wifi');
+ return panel(both?'Wi-Fi network · 2.4 and 5 GHz':`${i?'5':'2.4'} GHz ${isGuest?'extra SSID':'network'}`,both?'One name, password and security for both bands':`Saved security: ${h(SECURITY[securityOf(section)]?.label||w.encryption||'—')}`,`${toggle('wireless',section,'disabled','Network enabled','',{inverted:true})}<div class="form-grid" style="margin-top:18px">${field('wireless',section,'ssid','Network name (SSID)')}${securityField(section)}${field('wireless',section,'key','New Wi-Fi password',{secret:true,hint:'Leave blank to keep the current password.'})}${w.key?`<div class="key-row wide"><span class="muted">Current password</span><span class="mono key-value">${state.revealed.has(section)?h(w.key):'••••••••••'}</span>${btn(state.revealed.has(section)?'Hide':'Show','reveal-key','quiet compact',`data-section="${h(section)}"`,'eye')}${btn('Copy','copy-key','quiet compact',`data-section="${h(section)}"`)}</div>`:''}${field('wireless',section,'maxsta','Maximum clients',{type:'number',fallback:'0',hint:'0 uses the firmware default.',min:0,max:512})}${field('wireless',section,'dtim_period','DTIM period',{type:'number',fallback:'1',min:1,max:255})}</div><div class="section-label">Visibility & roaming</div>${toggle('wireless',section,'hidden','Hide network name','Hiding the SSID does not provide encryption.')}${toggle('wireless',section,'isolate','Wireless client isolation','Separates wireless clients on this virtual interface; LAN routing is a separate policy.')}${toggle('wireless',section,'ieee80211r','Fast roaming · 802.11r','Older clients can be incompatible. Main SSIDs share mobility domain A1A1.')}${toggle('wireless',section,'rrm','Neighbor reports · 802.11k','Helps compatible clients discover nearby access points.')}${toggle('wireless',section,'SteeringDisabled','Allow band steering','Actual steering depends on the mesh controller and client support.',{inverted:true})}${toggle('wireless',section,'wps_pbc_enable','WPS push button','Allow push-button WPS pairing.')}${toggle('wireless',section,'wmm','Wi-Fi multimedia · WMM','Keep enabled for modern high-throughput Wi-Fi.',{fallback:'1'})}${toggle('wireless',section,'beamforming','Beamforming','Focus the wireless signal toward connected devices.',{fallback:'1'})}`,badge(isGuest?(w.network==='orbitguest'?'Isolated subnet':'Shared LAN'):'WPA2 · local',isGuest&&w.network!=='orbitguest'?'warn':''),'',isGuest?'layers':'wifi');
 }
 function meshSettings(){
  if(!state.config.ezmesh||!state.config.repacd)return banner('Mesh configuration is unavailable to this session. Sign out and sign back in to load the owner permissions.',true);
@@ -342,7 +404,12 @@ function clientsView(){
 function wifi(){
  const tabs=[['primary','Networks','wifi'],['radios','Radios','sliders'],['guest','Guest & extra SSIDs','layers'],['mesh','Mesh','mesh'],['nearby','Nearby networks','radar']];
  let content='';
- if(state.wifiTab==='primary')content=banner('Changes collect in a draft. Applying Wi-Fi changes can disconnect this device; reconnect and choose <strong>Keep changes</strong> within 90 seconds.')+`<div class="two-col">${primary.map((s,i)=>ssidSettings(s,i)).join('')}</div>`;
+ if(state.wifiTab==='primary'){
+  const one=linked();
+  content=banner('Changes collect in a draft. Applying Wi-Fi changes can disconnect this device; reconnect and choose <strong>Keep changes</strong> within 90 seconds.')+
+   `<div class="panel separate-switch"><div class="panel-body field-row"><div><h4>Use separate names for 2.4 and 5 GHz</h4><p>${one?'Both bands share one network, so phones can move between them and the mesh can steer them.':'Each band has its own name, password and security. Band steering cannot move devices between different names.'}</p></div><label class="toggle"><input type="checkbox" id="separate-ssid" aria-label="Use separate names for 2.4 and 5 GHz" ${one?'':'checked'} ${state.pending?'disabled':''}><span class="toggle-track"></span></label></div></div>`+
+   (one?ssidSettings(primary[0],0,false,true):`<div class="two-col">${primary.map((s,i)=>ssidSettings(s,i)).join('')}</div>`);
+ }
  if(state.wifiTab==='radios')content=`<div class="two-col">${[0,1].map(radioSettings).join('')}</div>`+bothRadios();
  if(state.wifiTab==='guest'){
   const isolated=!!cfg('network','orbitguest')['.type'];
@@ -391,7 +458,7 @@ function speedPanel(){
 function diagnostics(){
  const history=list(state.data.temperatureHistory?.history).filter(s=>s.name===state.sensor&&Number.isFinite(s.temperature)&&s.temperature>=-40&&s.temperature<=150).sort((a,b)=>a.timestamp-b.timestamp);
  const t=pageTabs('diagnostics',[['health','Health','thermometer'],['speed','Speed test','bolt'],['history','Restarts & events','power'],['capture','Capture','radar'],['logs','Logs & checks','terminal']]);
- return t.bar+(t.cur==='health'?(panel('Chip temperatures','Six valid sensors; minimum and maximum come from the device',temperaturePanel(),'','','thermometer'))+(`<div class="grid-main">${panel('Temperature history','Up to 60 device-recorded samples',`${svgChart([{name:sensorNames[sensors().find(x=>x.name===state.sensor)?.description]||state.sensor,values:history.map(x=>x.temperature)}],{minZero:false,format:v=>`${v.toFixed(0)} °C`})}<div class="legend-meta"><span>${history.length?time(history[0].timestamp):'No samples reported'}</span><span>${history.length?time(history.at(-1).timestamp):''}</span></div>`,`<select id="history-sensor" aria-label="Temperature history sensor" class="table-filter">${sensors().map(s=>`<option value="${h(s.name)}" ${s.name===state.sensor?'selected':''}>${h(sensorNames[s.description]||s.description)}</option>`).join('')}</select>`,'','clock')}${panel('Ethernet ports','Counters since this boot',table(['Port','Link','RX / TX','Errors'],['eth0','eth1'].map(name=>{const p=state.data[name]||{},s=p.statistics||{};return [h(name),`${badge(p.carrier?'Connected':'No link',p.carrier?'':'neutral')}<small>${h(linkSpeed(p))}</small>`,`${bytes(s.rx_bytes)}<small>${bytes(s.tx_bytes)}</small>`,`${s.rx_errors??0} / ${s.tx_errors??0}`];})),'','','ethernet')}</div>`)+(panel('Traffic history','Samples collected while this page is open',trafficGraph(),portSelect(),'','activity')):t.cur==='capture'?capturePanel():t.cur==='speed'?speedSchedule()+(panel('Speed test','From the access point to the Internet',speedPanel(),btn(state.speedtest?.running?'Testing…':'Run speed test','speedtest','compact',state.speedtest?.running||state.pending?'disabled':'','bolt'),'','bolt')):t.cur==='history'?stabilityPanel()+(`<div class="two-col">${panel('Restart history','DGASP is the firmware’s power-loss classification',historyTable('restart')+`<p class="mini-info">“Normal / CLI” includes requested software restarts. A power-loss label cannot tell a loose adapter from a failing power supply, a crash or a watchdog event. Old dates can be wrong if the clock had not synchronized.</p>`,'','','power')}${panel('Firmware history','Device records, including earlier versions',historyTable('firmware'),'','','chip')}</div>`)+(panel('Link events','Interface up/down records kept by the device',linkEvents(),'','','ethernet')):(panel('Logs & network checks','Bounded views read on demand',`<div class="tabs">${[['syslog','System log'],['dmesg','Kernel log'],['processes','Processes']].map(([id,title])=>`<button class="tab ${id===state.logTab?'active':''}" data-action="log-tab" data-tab="${id}">${title}</button>`).join('')}<span class="tab-spacer"></span>${btn('Reload','log-refresh','quiet compact','','refresh')}${btn('Download','log-download','quiet compact','','download')}${btn('Support bundle','support-bundle','quiet compact','title="Logs and status with passwords redacted"','file')}</div><pre class="code-view" id="log-output">${h(state.log||'Choose “Reload” to read this view.')}</pre><div class="section-label">Network check</div><form id="diagnostic-form" class="form-inline"><select name="tool" aria-label="Network check"><option value="ping">Ping · 4 packets</option><option value="ping6">Ping IPv6</option><option value="traceroute">Traceroute</option><option value="traceroute6">Traceroute IPv6</option><option value="dns">DNS lookup</option></select><input name="host" aria-label="Hostname or IP" required placeholder="Hostname or IP address" maxlength="253"><button class="button" type="submit">${icon('activity')}<span>Run check</span></button></form><pre class="code-view" id="diagnostic-output" ${state.diagOutput?'':'hidden'}>${h(state.diagOutput)}</pre>`,'','','terminal'))+logSettings());
+ return t.bar+(t.cur==='health'?(panel('Chip temperatures','Six valid sensors; minimum and maximum come from the device',temperaturePanel(),'','','thermometer'))+(`<div class="grid-main">${panel('Temperature history','Up to 60 device-recorded samples',`${svgChart([{name:sensorNames[sensors().find(x=>x.name===state.sensor)?.description]||state.sensor,values:history.map(x=>x.temperature)}],{minZero:false,format:v=>`${v.toFixed(0)} °C`})}<div class="legend-meta"><span>${history.length?time(history[0].timestamp):'No samples reported'}</span><span>${history.length?time(history.at(-1).timestamp):''}</span></div>`,`<select id="history-sensor" aria-label="Temperature history sensor" class="table-filter">${sensors().map(s=>`<option value="${h(s.name)}" ${s.name===state.sensor?'selected':''}>${h(sensorNames[s.description]||s.description)}</option>`).join('')}</select>`,'','clock')}${panel('Ethernet ports','Counters since this boot',table(['Port','Link','RX / TX','Errors'],['eth0','eth1'].map(name=>{const p=state.data[name]||{},s=p.statistics||{};return [h(name),`${badge(p.carrier?'Connected':'No link',p.carrier?'':'neutral')}<small>${h(linkSpeed(p))}</small>`,`${bytes(s.rx_bytes)}<small>${bytes(s.tx_bytes)}</small>`,`${s.rx_errors??0} / ${s.tx_errors??0}`];})),'','','ethernet')}</div>`)+(panel('Live traffic','Samples collected while this page is open',trafficGraph(),portSelect(),'','activity'))+recordedPanel():t.cur==='capture'?capturePanel():t.cur==='speed'?speedSchedule()+(panel('Speed test','From the access point to the Internet',speedPanel(),btn(state.speedtest?.running?'Testing…':'Run speed test','speedtest','compact',state.speedtest?.running||state.pending?'disabled':'','bolt'),'','bolt')):t.cur==='history'?stabilityPanel()+(`<div class="two-col">${panel('Restart history','DGASP is the firmware’s power-loss classification',historyTable('restart')+`<p class="mini-info">“Normal / CLI” includes requested software restarts. A power-loss label cannot tell a loose adapter from a failing power supply, a crash or a watchdog event. Old dates can be wrong if the clock had not synchronized.</p>`,'','','power')}${panel('Firmware history','Device records, including earlier versions',historyTable('firmware'),'','','chip')}</div>`)+(panel('Link events','Interface up/down records kept by the device',linkEvents(),'','','ethernet')):(panel('Logs & network checks','Bounded views read on demand',`<div class="tabs">${[['syslog','System log'],['dmesg','Kernel log'],['processes','Processes']].map(([id,title])=>`<button class="tab ${id===state.logTab?'active':''}" data-action="log-tab" data-tab="${id}">${title}</button>`).join('')}<span class="tab-spacer"></span>${btn('Reload','log-refresh','quiet compact','','refresh')}${btn('Download','log-download','quiet compact','','download')}${btn('Support bundle','support-bundle','quiet compact','title="Logs and status with passwords redacted"','file')}</div><pre class="code-view" id="log-output">${h(state.log||'Choose “Reload” to read this view.')}</pre><div class="section-label">Network check</div><form id="diagnostic-form" class="form-inline"><select name="tool" aria-label="Network check"><option value="ping">Ping · 4 packets</option><option value="ping6">Ping IPv6</option><option value="traceroute">Traceroute</option><option value="traceroute6">Traceroute IPv6</option><option value="dns">DNS lookup</option></select><input name="host" aria-label="Hostname or IP" required placeholder="Hostname or IP address" maxlength="253"><button class="button" type="submit">${icon('activity')}<span>Run check</span></button></form><pre class="code-view" id="diagnostic-output" ${state.diagOutput?'':'hidden'}>${h(state.diagOutput)}</pre>`,'','','terminal'))+logSettings());
 }
 function actionCard(title,text,button,ic='arrowRight'){return `<div class="action-card"><span class="stat-icon">${icon(ic)}</span><div class="action-copy"><h4>${h(title)}</h4><p>${text}</p></div>${button}</div>`;}
 const ispServices=[['easycwmpd','TR-069 provisioning','Lets FPT change settings and push firmware remotely.'],['fpt_agent','FPT cloud agent','Remote commands and signed self-updates from FPT.'],['bulkdatad','Statistics reporting','Uploads usage statistics to the provider.'],['remotegui','Remote support GUI','Provider-side web support access.'],['tr069_stund','TR-069 STUN client','Lets the provider reach TR-069 through NAT.'],['tr069_udp','TR-069 UDP echo','Provider line diagnostics.'],['tr069_udpechoclient','TR-069 echo client','Provider line diagnostics.'],['obuspa','USP agent','Newer remote-management protocol.'],['rtty','Remote terminal','Remote shell access over the provider’s relay.']];
@@ -557,6 +624,61 @@ function sample(){
  state.history.push({time:now,ports,cpu:state.cpu});state.history=state.history.slice(-80);
  state.previous={time:now,cpu:times,ports:Object.fromEntries(['eth0','eth1','br-lan'].map(n=>{const p=state.data[n==='br-lan'?'bridge':n]?.statistics||{};return [n,{rx:p.rx_bytes,tx:p.tx_bytes}];}))};
 }
+// Recorded traffic: the firmware ships collectd (interface + rrdtool plugins,
+// RAM-backed /tmp/rrd) and a reader, data_repo.interface.stats getRealtimeStats,
+// that nothing in the stock UI calls. Found with REA in libinf_stats.so: it
+// reads DataDir and Hostname from /tmp/collectd.conf and fetches
+// <DataDir>/<Hostname>/interface-<dev>/if_octets.rrd, replying
+// {<dev>:{result:[{timestamp,rx,tx}]}} in bytes per second (unknown -> 0).
+const REC_IFACES=[['eth0','eth0 · uplink port'],['eth1','eth1 · LAN port'],['ath0','ath0 · 2.4 GHz clients'],['ath1','ath1 · 5 GHz clients'],['br-lan','br-lan · access point itself']];
+const REC_RANGES=[[2,'Last minute'],[60,'Last 30 minutes'],[3600,'Last 30 hours'],[86400,'Last 30 days']];
+const recSaved=()=>cfg('collectd','interface').enable==='1'&&cfg('collectd','rrdtool').enable==='1';
+const recDraft=()=>val('collectd','interface','enable','0')==='1'&&val('collectd','rrdtool','enable','0')==='1';
+function stageRecording(on){
+ if(!state.config.collectd)throw new Error('The recorder settings could not be read. Reinstall Orbit to update its permissions.');
+ if(on){
+  setChange('collectd','interface','enable','1','Traffic history · interface counters');
+  setChange('collectd','interface','IgnoreSelected','0','Traffic history · record only the listed interfaces');
+  setChange('collectd','interface','Interface',REC_IFACES.map(x=>x[0]),'Traffic history · interfaces');
+  setChange('collectd','rrdtool','enable','1','Traffic history · RAM database');
+ }else{
+  setChange('collectd','interface','enable','0','Traffic history · interface counters');
+  setChange('collectd','rrdtool','enable','0','Traffic history · RAM database');
+ }
+}
+async function loadRecorded(){
+ const r=state.rec;if(r.loading)return;r.loading=true;
+ try{
+  const reply=await api('data_repo.interface.stats','getRealtimeStats',{dsType:'DERIVE',cf:'AVERAGE',resolution:r.res,device:[r.dev],startTime:0,endTime:0},20000);
+  let rows=list(reply?.[r.dev]?.result).map(x=>({t:Number(x.timestamp),rx:Number(x.rx)||0,tx:Number(x.tx)||0}));
+  // Unknown rows read as zero: trim the span before recording started and the unfinished last step.
+  while(rows.length&&!rows[0].rx&&!rows[0].tx)rows.shift();
+  if(rows.length&&!rows.at(-1).rx&&!rows.at(-1).tx)rows.pop();
+  r.data={dev:r.dev,res:r.res,rows};r.error='';
+ }catch(error){r.data=null;r.error=error.message;}
+ finally{r.time=Date.now();r.loading=false;if(state.page==='diagnostics')render();}
+}
+function recordedPanel(){
+ // While a settings confirmation is pending the applied draft is the live state.
+ const r=state.rec,applying=state.pending?.kind==='settings',on=applying?recDraft():recSaved(),staged=!applying&&recDraft()!==on;
+ const select=(id,opts,cur,label)=>`<select id="${id}" aria-label="${label}" class="table-filter">${opts.map(([v,l])=>`<option value="${h(v)}" ${String(v)===String(cur)?'selected':''}>${h(l)}</option>`).join('')}</select>`;
+ if(!state.config.collectd)return panel('Recorded traffic','Kept by the access point',`<div class="empty-state">${icon('info')}<span>The recorder settings could not be read. Reinstall Orbit to update its permissions.</span></div>`,'','','clock');
+ if(!on)return panel('Recorded traffic','Kept by the access point, even while this page is closed',`<div class="empty-state stacked">${icon('clock')}<span>${staged?'Recording is staged in your draft. Review and apply it to start.':'The firmware has a built-in traffic recorder that is switched off. Turn it on to keep per-interface history for up to 30 days, at 1-second sampling. It records the two Ethernet ports, both Wi-Fi radios and the bridge.'}</span>${staged?btn('Review changes','rec-review','compact'):btn('Record traffic history','rec-enable','compact','','activity')}</div><p class="mini-info panel-note">The history is stored in memory (about 100 KB), so it starts again after every restart or power loss. Recording uses a little CPU. You can turn it off here at any time.</p>`,'','','clock');
+ const fresh=r.data&&r.data.dev===r.dev&&r.data.res===r.res;
+ if(!r.loading&&(!fresh&&!r.error||Date.now()-r.time>Math.max(15000,r.res*1000)))setTimeout(loadRecorded,0);
+ let body;
+ if(r.error&&!fresh)body=`<div class="empty-state">${icon('info')}<span>No recorded samples yet${/Invalid|Not found/i.test(r.error)?'':` (${h(r.error)})`}. The recorder writes its first values a few seconds after it starts.</span></div>`;
+ else if(!fresh)body='<div class="loading-state"><span class="spinner"></span>Reading recorded traffic…</div>';
+ else if(!r.data.rows.length)body=`<div class="empty-state">${icon('info')}<span>Nothing recorded for this window yet.</span></div>`;
+ else{
+  const rows=r.data.rows,sum=k=>rows.reduce((a,x)=>a+x[k]*r.res,0),peak=k=>Math.max(...rows.map(x=>x[k]));
+  const series=[{name:'Received by AP',values:rows.map(x=>x.rx)},{name:'Sent by AP',values:rows.map(x=>x.tx)}];
+  const when=t=>{const d=new Date(t*1000);return r.res>=86400?d.toLocaleDateString():r.res>=3600?d.toLocaleString([], {weekday:'short',hour:'2-digit',minute:'2-digit'}):d.toLocaleTimeString();};
+  body=`<div class="chart-summary"><div><small>Received</small><strong class="down">${bytes(sum('rx'))}</strong></div><div><small>Sent</small><strong class="up">${bytes(sum('tx'))}</strong></div><div><small>Peak in / out</small><strong>${bytes(peak('rx'),true)} · ${bytes(peak('tx'),true)}</strong></div></div>${svgChart(series,{format:v=>bytes(v,true)})}<div class="legend-meta"><span>${h(when(rows[0].t))}</span><span>${h(when(rows.at(-1).t))} · average per ${h({2:'2 seconds',60:'minute',3600:'hour',86400:'day'}[r.res])}</span></div>`;
+ }
+ const head=`${select('rec-dev',REC_IFACES,r.dev,'Recorded interface')}${select('rec-res',REC_RANGES,r.res,'Recorded time range')}`;
+ return panel('Recorded traffic','Kept by the access point in memory; starts again after a restart',body+`<div class="row-between rec-foot"><p class="mini-info">History restarts with the device (up ${h(duration(Number(state.data.info?.uptime)||0))}). ${r.dev==='br-lan'?'The bridge counts only traffic to and from the access point itself. ':''}Hardware offload can delay port counters.</p>${applying?badge('Awaiting confirmation','warn'):staged?badge('Change staged','warn'):btn('Stop recording','rec-disable','quiet compact','','x')}</div>`,head,'','clock');
+}
 function pageFormDirty(){
  return $$('#page input[type=file]').some(f=>f.files?.length)||$$('#page form').some(form=>[...form.elements].some(e=>e.type==='checkbox'||e.type==='radio'?e.checked!==e.defaultChecked:e.tagName==='SELECT'?[...e.options].some(o=>o.selected!==o.defaultSelected):'defaultValue' in e&&e.type!=='submit'&&e.type!=='button'&&e.value!==e.defaultValue));
 }
@@ -580,7 +702,7 @@ async function refresh(full=false){
    routes4cfg:()=>api('aei-route','get'),routes6cfg:()=>api('aei-route6','get'),opmode:()=>api('op-mode','get'),alg:()=>api('alg','get'),upnpd:()=>api('data_repo.weboui','upnpd_get'),ddns:()=>api('ddns','get'),
    portfwd:()=>api('data_repo.weboui','portfwd_get'),dmz:()=>api('data_repo.weboui','dmz_get'),parental:()=>api('data_repo.weboui','parentctrl_get'),website:()=>api('data_repo.weboui','websitefilter_get'),dhcpres:()=>api('data_repo.weboui','dhcp_reservation_get'),remoteweb:()=>api('remote-gui','get'),captureStatus:()=>backend('capture_status'),nameList:()=>backend('names_get')});
   for(const [i,device] of ['ath0','ath1'].entries()){tasks[i?'channels5':'channels24']=()=>api('iwinfo','freqlist',{device});tasks[i?'powers5':'powers24']=()=>api('iwinfo','txpowerlist',{device});}
-  for(const config of ['wireless','network','system','firewall','dhcp','ezmesh','repacd','aeiRebootTimer','aeiWiFiTimer','ddns'])tasks[`config:${config}`]=()=>api('uci','get',{config});
+  for(const config of ['wireless','network','system','firewall','dhcp','ezmesh','repacd','aeiRebootTimer','aeiWiFiTimer','ddns','collectd'])tasks[`config:${config}`]=()=>api('uci','get',{config});
  }
  const results=await pool(tasks,3);
  for(const [key,result] of Object.entries(results)){
@@ -615,8 +737,9 @@ function displayChange(row,value){
 function review(){
  if(state.pending)return toast('Finish the current confirmation window first.',true);
  const rows=draft.list();if(!rows.length)return;
+ const openNets=[...primary,...guest].filter(s=>val('wireless',s,'disabled','0')!=='1'&&String(val('wireless',s,'encryption',''))==='none'&&draft.changes.has(`wireless/${s}/encryption`));
  const problems=guest.filter(s=>val('wireless',s,'disabled')!=='1'&&cfg('wireless',s).disabled==='1'&&['12345678','1234567890','password'].includes(val('wireless',s,'key'))).map(s=>`Set a new password before enabling the ${s===guest[0]?'2.4':'5'} GHz extra SSID; its saved password is a common factory default.`);
- const dialog=$('#review-dialog');$('#review-content').innerHTML=`<div class="eyebrow">Review</div><h2>${rows.length} change${rows.length===1?'':'s'} ready</h2><p>They are applied together. Reconnect and choose <strong>Keep changes</strong> within 90 seconds. The router restores the previous configuration if you do not confirm.</p>${problems.map(x=>`<p class="error-text">${h(x)}</p>`).join('')}${rows.map(row=>`<div class="change-item"><strong>${h(row.label)}</strong><small>${h(row.config)} / ${h(row.section)} / ${h(row.option)}</small><div class="diff"><del>${h(displayChange(row,row.oldValue))}</del>${icon('arrowRight')}<ins>${h(displayChange(row,row.newValue))}</ins></div>${row.error?`<p class="error-text">${h(row.error)}</p>`:''}</div>`).join('')}<p class="mini-info">Network and Wi-Fi changes may interrupt this connection. If the management IP changes, use the recovery banner’s reconnect button to carry this session to the new address.</p><div class="modal-actions">${btn('Back to editing','review-cancel','quiet')}${btn('Apply with 90-second rollback','apply','primary',rows.some(x=>x.error)||problems.length?'disabled':'')}</div>`;dialog.showModal();
+ const dialog=$('#review-dialog');$('#review-content').innerHTML=`<div class="eyebrow">Review</div><h2>${rows.length} change${rows.length===1?'':'s'} ready</h2><p>They are applied together. Reconnect and choose <strong>Keep changes</strong> within 90 seconds. The router restores the previous configuration if you do not confirm.</p>${openNets.length?`<p class="error-text">${h(openNets.length)} network${openNets.length===1?' becomes':'s become'} open: anyone nearby can join without a password and read unencrypted traffic.</p>`:''}${problems.map(x=>`<p class="error-text">${h(x)}</p>`).join('')}${rows.map(row=>`<div class="change-item"><strong>${h(row.label)}</strong><small>${h(row.config)} / ${h(row.section)} / ${h(row.option)}</small><div class="diff"><del>${h(displayChange(row,row.oldValue))}</del>${icon('arrowRight')}<ins>${h(displayChange(row,row.newValue))}</ins></div>${row.error?`<p class="error-text">${h(row.error)}</p>`:''}</div>`).join('')}<p class="mini-info">Network and Wi-Fi changes may interrupt this connection. If the management IP changes, use the recovery banner’s reconnect button to carry this session to the new address.</p><div class="modal-actions">${btn('Back to editing','review-cancel','quiet')}${btn('Apply with 90-second rollback','apply','primary',rows.some(x=>x.error)||problems.length?'disabled':'')}</div>`;dialog.showModal();
 }
  function setPending(value){
  const proto=val('network','lan','proto'),newIP=val('network','lan','ipaddr');
@@ -725,6 +848,8 @@ document.addEventListener('click',async event=>{
   if(action==='reconnect'&&state.pending?.reconnect){location.href=`${location.protocol}//${state.pending.reconnect}${location.port?':'+location.port:''}/owner/#recover=${encodeURIComponent(JSON.stringify(state.pending))}`;}
   else if(action==='wifi-tab'){state.wifiTab=el.dataset.tab;render();enter();}
   else if(action==='conn-refresh')await loadConnections();
+  else if(action==='rec-review')$('#review-button').click();
+  else if(action==='rec-enable'||action==='rec-disable'){if(state.pending){toast('Finish the confirmation window first.',true);return;}stageRecording(action==='rec-enable');updateDraftBar();render();toast(action==='rec-enable'?'Recording staged. Review and apply to start.':'Stopping the recorder is staged. Review and apply.');}
   else if(action==='page-tab'){state.tabs[el.dataset.page]=el.dataset.tab;sessionStorage.setItem('orbit_tabs',JSON.stringify(state.tabs));render();enter();}
   else if(action==='review-cancel')$('#review-dialog').close();
   else if(action==='guest-plan')prepareGuest();
@@ -765,7 +890,7 @@ document.addEventListener('click',async event=>{
   }
   else if(action==='apply'){
    $('#review-dialog').close();busy(true);
-   try{await stageAndApply(api,draft.list(),{onPending:setPending,maintenance:async()=>{const s=await backend('status');return s.active||s.configuration_pending;}});toast('Applied temporarily. Reconnect if needed, then keep or undo the settings.');}
+   try{await stageAndApply(api,draft.list(),{onPending:setPending,maintenance:async()=>{const s=await backend('status');return s.active||s.configuration_pending;}});toast('Applied temporarily. Reconnect if needed, then keep or undo the settings.');render();}
    catch(error){toast(`${error.message}${state.pending?' The recovery timer remains active.':''}`,true);}
    finally{busy(false);}
   }else if(action==='confirm'||action==='rollback'){
