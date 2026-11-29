@@ -2,9 +2,7 @@
 
 The device reports repeated power-loss-type restarts. It also supports automatic firmware upgrades through FPT's remote management system. The latest recorded firmware upgrade predates the recent restart cluster by about three months.
 
-Current state after the owner's approval: management restrictions and the extended diagnostics are now persistent and have survived one controlled reboot. See [PERMANENT-CHANGES.md](PERMANENT-CHANGES.md) for saved changes, root SSH access, recovery, and validation. This supersedes the temporary power-cycle undo behavior described below.
-
-Subsequent owner-requested test: ISP management has been stopped for the current boot, and an extended diagnostics page has been added to the existing dashboard from RAM. Saved settings and autostart are preserved; unplugging and reconnecting power restores the original setup, including ISP management. See [TEMPORARY-TEST.md](TEMPORARY-TEST.md) for changes, recovery, and evidence.
+Follow-up: ISP remote management was then disabled persistently and the Orbit owner dashboard was built; see the [README](README.md).
 
 ## Device identified
 
@@ -18,7 +16,7 @@ Subsequent owner-requested test: ISP management has been stopped for the current
 
 ## Why it is restarting
 
-`reboot-history.json` contains the device's last 20 retained reboot records:
+The device's retained history held its last 20 reboot records:
 
 - 19 are `DGASP` or `DGASP(NTP_Unsynchronized)`.
 - One is `UPGRADE`, on 26 August 2026.
@@ -68,7 +66,7 @@ Selected REA evidence:
 - `ev_03074b71c270cb326422759f99a5b6eecd40fe53bbf988376555571a1d70f475`: command execution through `popen`, function `0x147f8`.
 - `ev_dbb1032f371b5ffd54ba8a9535bbef5173bc98ac632f1e16a7ab3c3429473490`: agent replacement through `execve`, function `0x149c0`.
 
-The complete native evidence is in `rea-native-evidence.json`. Static decompilation establishes supported behavior, not proof that a particular remote command executed during a reset.
+Static decompilation establishes supported behavior, not proof that a particular remote command executed during a reset.
 
 ## OpenWrt and recovery
 
@@ -92,20 +90,6 @@ https://download.gigadevice.com/Datasheet/DS-00820-GD5F2GM7UE-Rev1.5.pdf
 
 Resolve the suspected power instability before writing flash.
 
-## Evidence and changes
+## Method
 
-Important local files:
-
-- `reboot-history.json` and `firmware-history.json`: hidden persistent histories retrieved through root SSH.
-- `temperature-snapshot.json`: sensor status at inspection.
-- `root-inspection-private.txt`: original root inspection output, including partition layout and startup scripts.
-- `config-backup.tar.gz`: configuration backup; contains credentials and SSH keys.
-- `router-runtime-artifacts.tar.gz`: copied update scripts and retained pstore logs.
-- `router-agent-identity.tar.gz`, `agent-verification.json`: running-agent identity and signature verification.
-- `tech-support.en`: encrypted technical support export, preserved but not decrypted.
-- `rea-native-evidence.json`: retained Ghidra/REA evidence.
-- `router_read_session.py`: temporary SSH access helper; takes the password from `AX3000C_ADMIN_PASSWORD` and restores its firewall change.
-
-The report contains no passwords. The containing directory is private to the local user; raw backups should remain private.
-
-During the initial investigation, no firmware was flashed, no reboot was commanded, no passwords were changed, and automatic updates were left enabled. The temporary firewall exceptions were rolled back. Generating the configuration and technical support exports created temporary diagnostic files on the device. Native analysis used a separate REA process with the installed Ghidra, without changing the persistent Codex configuration. The later temporary management/diagnostics test is documented separately above and in `TEMPORARY-TEST.md`.
+Findings come from the device's own retained histories, a configuration backup, a root inspection through a temporary, source-restricted SSH window, and static analysis of the downloaded FPT agent (Ghidra through REA). Raw backups and dumps are not published: they contain credentials and keys. During the investigation no firmware was flashed, no passwords were changed, and every temporary firewall exception was rolled back.

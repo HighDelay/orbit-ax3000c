@@ -6,13 +6,7 @@
 !.gitignore
 !README.md
 !LICENSE
-!CLAUDE.md
-!AGENTS.md
-!HANDOFF.md
-!ORBIT.md
-!PERMANENT-CHANGES.md
 !REPORT.md
-!REPO-SHA256SUMS
 
 !router-askpass.sh
 !temporary_test_client.py
@@ -41,7 +35,6 @@
 !owner-studio/admin-lib.lua
 !owner-studio/admin.lua
 !owner-studio/app.mjs
-!owner-studio/build-manifest.json
 !owner-studio/build.py
 !owner-studio/check-apply.mjs
 !owner-studio/check-browser.mjs
