@@ -4,13 +4,15 @@ import concurrent.futures
 import datetime
 import json
 import os
+import sys
 import pathlib
 import subprocess
 import urllib.parse
 import urllib.request
+HOST = os.environ.get("AX3000C_HOST") or sys.exit("Set AX3000C_HOST to the access point address, for example: export AX3000C_HOST=192.168.1.1")
 
 ROOT = pathlib.Path(__file__).parent
-BASE = "http://192.168.1.81"
+BASE = f"http://{HOST}"
 PASSWORD = os.environ["AX3000C_ADMIN_PASSWORD"]
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 

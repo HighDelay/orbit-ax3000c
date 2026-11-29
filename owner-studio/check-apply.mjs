@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {chromium} from 'playwright-core';
+const HOST=process.env.AX3000C_HOST;if(!HOST)throw new Error('Set AX3000C_HOST to the access point address');
 const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true});
 const context=await browser.newContext({viewport:{width:1440,height:1000}});
 await context.addInitScript(sid=>sessionStorage.setItem('orbit_sid',sid),process.env.AX3000C_TEST_SID);
@@ -16,7 +17,7 @@ async function apply(value){
  await page.reload();await page.locator('#pending-banner').waitFor({state:'visible'});await page.waitForTimeout(1200);
 }
 try{
- await page.goto('http://192.168.1.81/owner/');await page.locator('.stat-card').first().waitFor();assert.equal(await marker(),undefined);
+ await page.goto(`http://${HOST}/owner/`);await page.locator('.stat-card').first().waitFor();assert.equal(await marker(),undefined);
  await apply('manual-undo');assert.equal(await marker(),'manual-undo');await page.locator('[data-action="rollback"]').click();await page.waitForFunction(()=>document.querySelector('#pending-banner').hidden);assert.equal(await marker(),undefined);pass('Reload restores the confirmation banner; Undo restores the prior configuration');
  await apply('explicit-confirm');await page.locator('[data-action="confirm"]').click();await page.waitForFunction(()=>document.querySelector('#pending-banner').hidden);assert.equal(await marker(),'explicit-confirm');pass('Keep changes requires the explicit confirmation button and retains the reviewed value');
  await apply(undefined);await page.locator('[data-action="confirm"]').click();await page.waitForFunction(()=>document.querySelector('#pending-banner').hidden);assert.equal(await marker(),undefined);pass('Verification marker removed and original system values restored');

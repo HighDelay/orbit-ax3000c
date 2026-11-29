@@ -1,12 +1,14 @@
 import argparse
 import json
 import os
+import sys
 import pathlib
 import re
 import socket
 import subprocess
 import time
 import urllib.request
+HOST = os.environ.get("AX3000C_HOST") or sys.exit("Set AX3000C_HOST to the access point address, for example: export AX3000C_HOST=192.168.1.1")
 
 
 parser = argparse.ArgumentParser()
@@ -22,7 +24,7 @@ opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def rpc(payload):
     request = urllib.request.Request(
-        "http://192.168.1.81/ubus",
+        f"http://{HOST}/ubus",
         data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"},
     )
@@ -72,7 +74,7 @@ if len(matches) != 1:
 section, original = matches[0]
 if original.get("src_ip") or original.get("target") != "REJECT" or original.get("enabled") != "1":
     raise RuntimeError("Unexpected LAN SSH rule; no change applied")
-route = subprocess.check_output(["ip", "route", "get", "192.168.1.81"], text=True)
+route = subprocess.check_output(["ip", "route", "get", HOST], text=True)
 source_address = re.search(r"\bsrc\s+(\S+)", route).group(1)
 changed = False
 
@@ -83,7 +85,7 @@ try:
     ready = False
     for attempt in range(24):
         try:
-            with socket.create_connection(("192.168.1.81", 22), timeout=0.4):
+            with socket.create_connection((HOST, 22), timeout=0.4):
                 ready = True
                 break
         except OSError:
@@ -101,7 +103,7 @@ try:
                 "-o", "UserKnownHostsFile=" + str(root / "router-known-hosts"),
                 "-o", "PubkeyAuthentication=no", "-o", "IdentityAgent=none",
                 "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=6",
-                "-o", "LogLevel=ERROR", "root@192.168.1.81", "sh -s" if arguments.script_file else arguments.command,
+                "-o", "LogLevel=ERROR", "root@" + HOST, "sh -s" if arguments.script_file else arguments.command,
             ],
             env=environment,
             **({"input": arguments.script_file.read_bytes()} if arguments.script_file else {"stdin": subprocess.DEVNULL}),

@@ -33,7 +33,7 @@ check('Draft keeps list boundaries and masks credentials',()=>{
  d.set('wireless','s','key','old-password','old-password');assert.equal(d.list().length,1);
 });
 check('Guest plan blocks private IPv4, AP input and all IPv6 forwarding',()=>{
- const rows=guestPlan({lanZone:'lan',lanAddress:'192.168.1.81'});
+ const rows=guestPlan({lanZone:'lan',lanAddress:'192.168.1.20'});
  const get=id=>rows.find(x=>x.section===id)?.newValue.values;
  assert.equal(get('orbitguest').ipv6,'0');
  const zone=rows.find(x=>x.config==='firewall'&&x.section==='orbitguest').newValue.values;
@@ -42,8 +42,8 @@ check('Guest plan blocks private IPv4, AP input and all IPv6 forwarding',()=>{
  for(const ip of ['10.0.0.0/8','192.168.0.0/16','172.16.0.0/12'])assert(rows.some(x=>x.newValue.values.dest_ip===ip&&x.newValue.values.target==='REJECT'));
  assert.equal(get('orbitguest_dns').dest_port,'53');assert.equal(get('orbitguest_dhcp').dest_port,'67');
  assert.throws(()=>guestPlan({lanZone:'lan',lanAddress:'192.168.50.81'}),/overlaps/);
- assert.throws(()=>guestPlan({lanZone:'lan',lanAddress:'192.168.1.81',lanMask:16}),/overlaps/);
- assert.throws(()=>guestPlan({address:'192.168.999.1',lanZone:'lan',lanAddress:'192.168.1.81'}));
+ assert.throws(()=>guestPlan({lanZone:'lan',lanAddress:'192.168.1.20',lanMask:16}),/overlaps/);
+ assert.throws(()=>guestPlan({address:'192.168.999.1',lanZone:'lan',lanAddress:'192.168.1.20'}));
 });
 check('Isolated SSIDs cannot be cloned back into the main mesh LAN',()=>{
  assert.equal(localGuestSettings.wsplcd_unmanaged,'1');assert.equal(localGuestSettings.repacd_security_unmanaged,'1');assert.equal(localGuestSettings.map,'0');assert.equal(localGuestSettings.MapBSSType,'0');

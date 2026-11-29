@@ -4,6 +4,7 @@
 !*/
 
 !.gitignore
+!.gitattributes
 !README.md
 !LICENSE
 !REPORT.md
@@ -14,8 +15,6 @@
 
 !permanent/
 !permanent/root_ssh.py
-!permanent/restore_original.py
-!permanent/reboot_and_wait.py
 !permanent/boot.sh
 !permanent/owner-control.init
 !permanent/owner-diagnostics.js
@@ -27,8 +26,11 @@
 !permanent/sysupgrade.conf.owner
 !permanent/tr069-cron-guard.sh
 !permanent/99-upnpc4agent.owner
-!permanent/check-root-after-reboot.sh
-!permanent/final-root-check.sh
+
+!installer/
+!installer/setup.sh
+!installer/orbit-installer.py
+!installer/test_setup.py
 
 !owner-studio/
 !owner-studio/acl.json
@@ -43,15 +45,12 @@
 !owner-studio/check-scheduler.lua
 !owner-studio/core.mjs
 !owner-studio/expiry.lua
-!owner-studio/final-root-check.sh
 !owner-studio/index.html
-!owner-studio/install.sh
 !owner-studio/scheduled.lua
 !owner-studio/ssh-expire.sh
 !owner-studio/style.css
 !owner-studio/transaction.mjs
 !owner-studio/icons.mjs
-!owner-studio/verify-final.py
 !owner-studio/preview.mjs
 owner-studio/build/
 

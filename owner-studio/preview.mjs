@@ -1,11 +1,12 @@
 import {chromium} from 'playwright-core';
+const HOST=process.env.AX3000C_HOST;if(!HOST)throw new Error('Set AX3000C_HOST to the access point address');
 import fs from 'node:fs/promises';
 const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true});
 const context=await browser.newContext({viewport:{width:1512,height:1150},timezoneId:'Asia/Ho_Chi_Minh'});
 await context.addInitScript(sid=>sessionStorage.setItem('orbit_sid',sid),process.env.AX3000C_TEST_SID);
 const page=await context.newPage(),errors=[];
 page.on('pageerror',e=>errors.push(e.message));
-await page.goto('http://192.168.1.81/owner/');
+await page.goto(`http://${HOST}/owner/`);
 await page.waitForTimeout(7000);
 await fs.mkdir(new URL('./screenshots/',import.meta.url),{recursive:true});
 await page.screenshot({path:new URL('./screenshots/overview-dark.png',import.meta.url).pathname,fullPage:true});

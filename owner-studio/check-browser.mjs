@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import {chromium} from 'playwright-core';
+const HOST=process.env.AX3000C_HOST;if(!HOST)throw new Error('Set AX3000C_HOST to the access point address');
 const out=new URL('./screenshots/',import.meta.url).pathname;
 await fs.mkdir(out,{recursive:true});
 const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true});
@@ -14,7 +15,7 @@ const ptab=async(page,id)=>{await page.locator(`[data-action="page-tab"][data-pa
 const discard=async()=>{if(await page.locator('#review-dialog').isVisible())await page.locator('[data-action="review-cancel"]').click();if(await page.locator('#change-bar').isVisible())await page.locator('#discard-button').click();};
 const review=async()=>{await page.locator('#review-button').click();await page.locator('#review-dialog').waitFor({state:'visible'});return page.locator('#review-content').innerText();};
 try{
- await page.goto('http://192.168.1.81/owner/');await page.locator('.stat-card').first().waitFor({state:'visible'});await page.waitForTimeout(1200);
+ await page.goto(`http://${HOST}/owner/`);await page.locator('.stat-card').first().waitFor({state:'visible'});await page.waitForTimeout(1200);
  assert.equal(await page.locator('#login-overlay').isVisible(),false);
  assert.deepEqual(await page.locator('.info-banner.warning').allTextContents(),[]);assert.equal(await page.locator('.sensor-card').count(),6);pass('Authenticated overview with six valid temperature sensors and no API failures');
  await page.waitForTimeout(15500);await page.screenshot({path:out+'overview-dark.png',fullPage:true});

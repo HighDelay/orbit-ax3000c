@@ -12,6 +12,7 @@ import urllib.request
 ROOT=pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(ROOT))
 import temporary_test_client as r
+HOST = os.environ.get("AX3000C_HOST") or sys.exit("Set AX3000C_HOST to the access point address, for example: export AX3000C_HOST=192.168.1.1")
 
 sid=r.rpc({'jsonrpc':'2.0','id':1,'method':'call','params':['0'*32,'session','login',{'username':'admin','password':r.PASSWORD,'timeout':1800}]})['result'][1]['ubus_rpc_session']
 checks=[]
@@ -27,7 +28,7 @@ def call(obj,method,values=None):return r.call(sid,obj,method,values)
 def config(name):return call('uci','get',{'config':name})['values']
 def reachable():
     try:
-        with socket.create_connection(('192.168.1.81',22),timeout=.5):return True
+        with socket.create_connection((HOST,22),timeout=.5):return True
     except OSError:return False
 
 baseline={k:config(k) for k in ['wireless','network','firewall','dropbear','system']}
@@ -68,7 +69,7 @@ try:
     assert all(v.get('enabled')=='0' for v in fw.values() if v.get('name') in ['Allow-SSH-WAN-IPv4','Allow-SSH-WAN-IPv6'])
     assert next(v for v in db.values() if v.get('.type')=='dropbear')['enable']=='1'
     env=os.environ.copy();env.update(SSH_ASKPASS=str(ROOT/'router-askpass.sh'),SSH_ASKPASS_REQUIRE='force')
-    result=subprocess.run(['ssh','-F','/dev/null','-o','StrictHostKeyChecking=accept-new','-o','UserKnownHostsFile='+str(ROOT/'router-known-hosts'),'-o','PubkeyAuthentication=no','-o','IdentityAgent=none','-o','NumberOfPasswordPrompts=1','-o','ConnectTimeout=6','-o','LogLevel=ERROR','root@192.168.1.81','id -u'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=12,start_new_session=True)
+    result=subprocess.run(['ssh','-F','/dev/null','-o','StrictHostKeyChecking=accept-new','-o','UserKnownHostsFile='+str(ROOT/'router-known-hosts'),'-o','PubkeyAuthentication=no','-o','IdentityAgent=none','-o','NumberOfPasswordPrompts=1','-o','ConnectTimeout=6','-o','LogLevel=ERROR','root@'+HOST,'id -u'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=12,start_new_session=True)
     assert result.returncode==0 and result.stdout.strip()==b'0'
     passed('Timed SSH opens with restricted source rules and authenticates as root')
     # Do not call CGI status while waiting: the independent timer must close it.

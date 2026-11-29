@@ -1,0 +1,4 @@
+# Scripts run on the router; keep Unix line endings on every platform.
+* text=auto eol=lf
+*.gz binary
+*.png binary

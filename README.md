@@ -1,10 +1,10 @@
 # Orbit for the FPT AP-AX3000C
 
-> Unofficial project, not affiliated with or endorsed by FPT Telecom. It was built and tested on a single AP-AX3000C v1 running FPT firmware `0.11.5`. It changes how the device is managed (including disabling ISP remote management), so read this page and keep a configuration backup before using it. Use at your own risk.
+> Unofficial project, not affiliated with or endorsed by FPT Telecom. It was built on a single AP-AX3000C v1 running FPT firmware `0.11.5`. It changes how the device is managed (by default it turns off FPT's remote management), so read this page first. Use at your own risk.
 
-Orbit is a self-hosted owner dashboard for the FPT AP-AX3000C v1 (Qualcomm IPQ5018, vendor OpenWrt 19.07 firmware). It runs entirely on the access point, has no external dependencies, and replaces day-to-day use of the stock web UI while leaving the stock UI in place.
+Orbit is a self-hosted owner dashboard for the FPT AP-AX3000C v1 (Qualcomm IPQ5018, vendor OpenWrt 19.07 firmware). It runs entirely on the access point, needs no cloud account, and sits next to the stock web UI, which keeps working.
 
-The investigation that led to it — why the unit kept restarting, how FPT can push firmware and run remote commands, and what a community OpenWrt install would involve — is in [REPORT.md](REPORT.md).
+The investigation behind it — why the unit kept restarting, how FPT can push firmware and run remote commands, and what a community OpenWrt install would involve — is in [REPORT.md](REPORT.md).
 
 ## Features
 
@@ -13,88 +13,125 @@ The investigation that led to it — why the unit kept restarting, how FPT can p
 | Overview | Live port traffic, CPU temperature and load, memory, uptime, radios, temperatures and the strongest clients |
 | Clients | Wi-Fi and wired devices with signal, link rates and traffic; device nicknames; block or unblock devices |
 | Diagnostics | Chip temperatures and history, port counters, speed test (manual and scheduled), private packet capture, restart and power-loss summary, link events, logs, ping/traceroute (IPv4/IPv6), DNS lookup, redacted support bundle |
-| Wi-Fi & mesh | SSIDs and passwords, channels, width, transmit power, beacon/DTIM, OFDMA, MU-MIMO, U-APSD, A-MSDU, TWT, DFS, roaming and steering, guest network draft, Qualcomm mesh settings, nearby-network scan with a channel suggestion |
+| Wi-Fi & mesh | SSIDs and passwords, channels, width, transmit power, beacon/DTIM, OFDMA, MU-MIMO, U-APSD, A-MSDU, TWT, DFS, roaming and steering, guest network, Qualcomm mesh settings, nearby-network scan with a channel suggestion |
 | Network & DNS | Management address, resolver, bridge options, Ethernet ports with loop/CRC status, static routes, read-only router-mode features |
 | Firewall | Existing rules and your own rules; system and ISP rules are protected |
 | Administration | Device details, timed root SSH, admin/root passwords, backup/restore, manual firmware install, factory reset, ISP service switches, services, schedules and the stock reboot/Wi-Fi timers |
 
-Dark and light themes, phone layout, and keyboard-accessible controls are included.
+Settings collect in a draft that you review before applying. Applying uses the router's own 90-second rollback: if a change cuts you off and you cannot press **Keep changes**, the router restores the previous settings by itself.
 
-### How changes are applied
+## Install
 
-Settings collect in a draft. **Review changes** shows every difference with passwords masked. **Apply** uses the router's own `uci apply` with a 90-second rollback: reconnect if needed and press **Keep changes**, or the router restores the previous configuration by itself. Closing the browser leaves the router's timer in charge, so a change that cuts you off undoes itself. Device blocking refuses to block the device you are browsing from.
+You need a computer (Windows, macOS or Linux) on the same network as the access point, its address, and its admin password (the one you use for the stock web page).
 
-A few vendor features save immediately, as they do in the stock UI: static routes, the speed-test schedule, passwords, and the firmware/restore/reset actions (which ask for typed confirmation).
+### 1. Install Python and Paramiko
 
-### ISP remote management
+- **Windows:** install Python 3 from [python.org](https://www.python.org/downloads/) and tick **Add python.exe to PATH** during setup. Then open **PowerShell** and run:
 
-The base installation disables, persistently: TR-069 (easycwmp) provisioning and firmware download, the FPT cloud agent (remote commands and self-update), bulk statistics reporting, the remote support GUI, auxiliary TR-069 clients, USP (obuspa), the rtty remote terminal, Dropbear autostart, and a provisioning-only UPnP helper. LAN, Wi-Fi, mesh and firewall settings are kept. **Administration → ISP access** can turn each service back on or off.
+  ```powershell
+  py -m pip install paramiko
+  ```
 
-The firmware's own web upgrade only accepts AEI-signed images, so community firmware cannot be installed through it.
+- **macOS / Linux:** Python 3 is usually installed already. In a terminal run:
+
+  ```sh
+  python3 -m pip install --user paramiko
+  ```
+
+  (On distributions that block system-wide pip, use a virtual environment: `python3 -m venv ~/orbit-venv && ~/orbit-venv/bin/pip install paramiko`, then run the installer with `~/orbit-venv/bin/python`.)
+
+### 2. Download Orbit
+
+Click **Code → Download ZIP** on GitHub and extract it, or run `git clone https://github.com/HighDelay/orbit-ax3000c.git`. Open PowerShell or a terminal **in that folder**.
+
+### 3. Find the access point's address
+
+It is the address you type in the browser to open the stock FPT page. If you do not know it, look for a device named `AP-AX3000C-…` in your main router's list of connected devices.
+
+### 4. Check, then install
+
+Windows (PowerShell):
+
+```powershell
+py installer\orbit-installer.py check
+py installer\orbit-installer.py install
+```
+
+macOS / Linux:
+
+```sh
+python3 installer/orbit-installer.py check
+python3 installer/orbit-installer.py install
+```
+
+The installer asks for the access point's address and the admin password (the password is not shown while you type). To skip the questions, set them first: `$env:AX3000C_HOST="192.168.1.20"` and `$env:AX3000C_ADMIN_PASSWORD="..."` in PowerShell, or `export AX3000C_HOST=192.168.1.20` and `export AX3000C_ADMIN_PASSWORD='...'` on macOS/Linux. Replace `192.168.1.20` with your access point's address.
+
+`check` changes nothing; it confirms the model, firmware, Wi-Fi layout and free space. `install` asks you to type `YES` before it starts and takes under a minute.
+
+### 5. Open Orbit
+
+Go to `http://<access-point-address>/owner/` and sign in with the admin account. The stock dashboard stays at `http://<access-point-address>/`.
+
+## What the installer does
+
+1. Signs in with the admin password and opens a short root SSH window: the router's own LAN SSH block gets an exception for **your computer only**, IPv6 SSH is rejected, and the change is applied with the router's rollback timer.
+2. Saves the unit's original files on the device itself (`/etc/owner-control/original-files.tar.gz`), so uninstalling restores that unit's own settings.
+3. Installs Orbit and a small boot hook in the persistent `/etc` area.
+4. By default, turns off FPT remote management: TR-069 provisioning and firmware download, the FPT cloud agent (remote commands and self-update), statistics reporting, remote support GUI, the extra TR-069 clients, USP, the rtty remote terminal, SSH autostart, the provider support logins (`assist`, `wizard`) and a provisioning-only UPnP helper. Add `--keep-isp-management` to leave all of that alone. You can switch each service back on later in **Administration → ISP access**.
+5. Closes the SSH window and checks that the firewall and SSH settings are exactly as before.
+
+LAN, Wi-Fi, mesh and firewall settings are not changed. The root password is assumed to equal the admin password; if it does not, the installer asks for it (or set `AX3000C_ROOT_PASSWORD`). On first contact the installer remembers the router's SSH key in `~/.orbit-ax3000c/known_hosts` and refuses to continue if it later changes.
+
+The installer refuses other models, firmware versions other than `0.11.5` (override with `--force-untested-firmware` at your own risk), units without the expected Wi-Fi layout, and units with less than 1 MB free in `/etc`.
+
+## Check status, update or uninstall
+
+```sh
+python3 installer/orbit-installer.py status              # no SSH; shows Orbit and ISP service state
+python3 installer/orbit-installer.py install             # also updates an existing installation
+python3 installer/orbit-installer.py uninstall --dry-run # lists what would be restored
+python3 installer/orbit-installer.py uninstall --reboot  # restores the saved originals and restarts
+```
+
+(On Windows use `py installer\orbit-installer.py …`.) Uninstalling turns FPT remote management back on after the restart.
+
+## Testing status
+
+- Installing and updating were run end to end on the author's unit (firmware `0.11.5`), which already had an earlier version installed. No configuration outside the intended files changed.
+- The fresh-install and uninstall paths are covered by off-device tests (`python3 installer/test_setup.py`) that run the setup script against a simulated router built from a stock unit's files, including a full install → uninstall round trip that restores every file byte for byte. They have not yet been run on a second physical unit. Reports are welcome.
+- The installer was written to run on Windows, macOS and Linux; it was exercised on Linux.
+
+Keep a configuration backup (stock UI: **System → Backup / Upgrade**) before installing.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `owner-studio/` | Orbit web app (`app.mjs`, `core.mjs`, `transaction.mjs`, `icons.mjs`, `index.html`, `style.css`), the fixed-purpose CGI backend (`admin.lua`, `admin-lib.lua`, `scheduled.lua`, `expiry.lua`, `ssh-expire.sh`), the build script and the tests |
-| `permanent/` | Owner-control boot hook, stock-dashboard diagnostics page, log reader, cron guard, root SSH helper and the restore tool |
-| `temporary_test_client.py`, `router_read_session.py`, `router-askpass.sh` | Small RPC/SSH helpers used by the scripts |
+| `installer/` | `orbit-installer.py` (runs on your computer), `setup.sh` (runs on the access point) and its off-device tests |
+| `owner-studio/` | Orbit web app (`app.mjs`, `core.mjs`, `transaction.mjs`, `icons.mjs`, `index.html`, `style.css`), the fixed-purpose CGI backend (`admin.lua`, `admin-lib.lua`, `scheduled.lua`, `expiry.lua`, `ssh-expire.sh`), `build.py` and the tests |
+| `permanent/` | Boot hook, stock-dashboard diagnostics page, log reader, cron guard and `root_ssh.py` |
+| `temporary_test_client.py`, `router_read_session.py`, `router-askpass.sh` | RPC/SSH helpers used by `root_ssh.py` and the live tests |
 
-## Status and requirements
-
-This is a reference implementation from one device, not a turnkey installer. `owner-studio/install.sh` upgrades an existing owner-control installation under `/etc/owner-control/` (created during the original investigation). That base installer is not published because it embeds the unit's original configuration files. Adapting it to another unit means recreating `/etc/owner-control/` (`installed` marker, `boot.sh`, `owner-control.init`, `rc.local` hook, original-file archive) by hand.
-
-The scripts read the router's admin password from the environment and never store it:
+## Development
 
 ```sh
-export AX3000C_ADMIN_PASSWORD='<router admin password>'
-```
-
-They assume the access point is at `192.168.1.81`; change the address in the scripts if yours differs. On the tested unit the root password matched the admin password.
-
-## Build, check and deploy
-
-```sh
-node --check owner-studio/app.mjs
-for f in owner-studio/*.lua; do luac -p "$f"; done
 node owner-studio/check-core.mjs        # offline logic tests
 lua owner-studio/check-scheduler.lua    # offline scheduler tests
-python3 owner-studio/build.py           # writes owner-studio/build/ and owner-studio/install.sh
+python3 installer/test_setup.py         # off-device installer tests (POSIX shell needed)
+python3 owner-studio/build.py           # builds owner-studio/build/ and the payload
 ```
 
-Before deploying, download a configuration backup and make sure no SSH window or settings confirmation is active. Then run the installer through the root helper, which opens SSH for this computer only, runs one script, closes SSH and verifies that the firewall and Dropbear settings were restored:
-
-```sh
-python3 -u permanent/root_ssh.py \
-  --script-file "$PWD/owner-studio/install.sh" \
-  --output "$PWD/install-$(date +%Y%m%d-%H%M%S).private.txt"
-```
-
-Live browser checks need `npm install playwright-core`, Chromium at `/usr/bin/chromium`, and a fresh admin session id in `AX3000C_TEST_SID` (`check-browser.mjs`; `check-apply.mjs` also needs `AX3000C_VERIFY_SID`). `check-live.py` exercises authentication, input rejection, schedules and a real timed SSH window. Run live checks one at a time: a root-helper login ends other admin sessions on this firmware.
-
-## Recovery
-
-Remove Orbit but keep ISP management disabled:
-
-```sh
-python3 permanent/root_ssh.py --command 'sh /etc/owner-control/studio-rollback.sh'
-```
-
-Restore the original ISP management setup and restart (this deliberately turns FPT management back on):
-
-```sh
-python3 permanent/restore_original.py --reboot
-```
+Live checks talk to a real access point and need `AX3000C_HOST`, `AX3000C_ADMIN_PASSWORD`, `npm install playwright-core`, Chromium at `/usr/bin/chromium`, and a fresh admin session id in `AX3000C_TEST_SID` (`check-browser.mjs`; `check-apply.mjs` also needs `AX3000C_VERIFY_SID`). `check-live.py` exercises authentication, input rejection, schedules and a real timed SSH window. Run live checks one at a time: a root login ends other admin sessions on this firmware. `permanent/root_ssh.py --command '...'` runs one root command through the same kind of SSH window (Linux/macOS, system `ssh`).
 
 ## Device notes
 
 - `/etc` is persistent; `/www` and most of the root filesystem are RAM-backed. Orbit lives in `/etc/owner-control/studio/` and is copied into `/www/owner/` at boot.
-- `uci apply` with rollback writes to flash and keeps the undo copy in RAM. A power loss during a timed SSH window would keep its SSH exceptions, so the boot hook repairs them (only when no rollback window is live).
+- `uci apply` with rollback writes to flash and keeps the undo copy in RAM. A power loss during an SSH window would keep its SSH exceptions, so the boot hook repairs them (only when no rollback window is live).
 - The vendor `rpcd` logs every web login with the password in plain text. Orbit's log views and support bundle redact it; the raw device log does not.
+- The firmware's own web upgrade accepts only AEI-signed images, so community firmware cannot be installed through it.
 - On-device Lua is 5.1. Successful ubus calls with no reply body can return `nil`. The CGI environment does not expose custom HTTP headers.
 - Primary SSID edits must also update the base64 copies in `repacd.MAPConfig`; extra SSIDs use an eight-field vendor override. Leave the mesh backhaul and monitor interfaces alone.
 - Transmit power is stored in milli-dBm (`20 dBm` → `2000`); beacon edits update both `bintval` and `beacon_int`.
-- `uci -P` with a custom staging directory reports success without committing; use the session UCI flow.
 - The flash is a 1.8 V SPI NAND (GigaDevice `GD5F2GM7`). Never connect a CH341A at 3.3 V or 5 V, and back up boot, ART/calibration, configuration and both firmware partitions before any flash experiment.
 
 ## License

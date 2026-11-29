@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 if "AX3000C_ADMIN_PASSWORD" not in os.environ:
     os.environ["AX3000C_ADMIN_PASSWORD"] = getpass.getpass("AP admin / root password: ")
 import temporary_test_client as router
+HOST = os.environ.get("AX3000C_HOST") or sys.exit("Set AX3000C_HOST to the access point address, for example: export AX3000C_HOST=192.168.1.1")
 
 parser = argparse.ArgumentParser(description=__doc__)
 source = parser.add_mutually_exclusive_group(required=True)
@@ -33,7 +34,7 @@ if len(lan_rules) != 1 or len(ssh_sections) != 1:
     raise RuntimeError("Unexpected management configuration; no change applied")
 if firewall[lan_rules[0]].get("src_ip") or firewall[lan_rules[0]].get("target") != "REJECT" or dropbear[ssh_sections[0]].get("enable") != "0":
     raise RuntimeError("Expected the saved owner-control restrictions; no change applied")
-route = subprocess.check_output(["ip", "route", "get", "192.168.1.81"], text=True)
+route = subprocess.check_output(["ip", "route", "get", HOST], text=True)
 address = re.search(r"\bsrc\s+(\S+)", route).group(1)
 changed = False
 try:
@@ -48,7 +49,7 @@ try:
     call("oui.system", "init_action", {"name": "dropbear", "action": "start"})
     for attempt in range(30):
         try:
-            with socket.create_connection(("192.168.1.81", 22), timeout=0.4):
+            with socket.create_connection((HOST, 22), timeout=0.4):
                 break
         except OSError:
             time.sleep(0.5)
@@ -60,7 +61,7 @@ try:
     result = subprocess.run([
         "ssh", "-F", "/dev/null", "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=" + str(ROOT / "router-known-hosts"),
         "-o", "PubkeyAuthentication=no", "-o", "IdentityAgent=none", "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=6", "-o", "LogLevel=ERROR",
-        "root@192.168.1.81", "sh -s" if args.script_file else args.command
+        "root@" + HOST, "sh -s" if args.script_file else args.command
     ], env=environment, **({"input": args.script_file.read_bytes()} if args.script_file else {"stdin": subprocess.DEVNULL}), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=65, start_new_session=True)
     if args.output:
         router.private_write(args.output, result.stdout)

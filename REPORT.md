@@ -6,7 +6,6 @@ Follow-up: ISP remote management was then disabled persistently and the Orbit ow
 
 ## Device identified
 
-- Address: `192.168.1.81`
 - Reported model: `AP-AX3000C`, hardware version `1`
 - Platform: Qualcomm IPQ5018 / AP-MP03.3, with the original AX3000C PHY configuration
 - Installed firmware: FPT `0.11.5`, based on OpenWrt `19.07-SNAPSHOT`, kernel `5.4.164`

@@ -13,12 +13,12 @@ BUILD.mkdir(exist_ok=True)
 files={}
 for name in ['index.html','style.css','app.mjs','core.mjs','transaction.mjs','icons.mjs']:
     deployed=name.replace('.mjs','.js')
-    body=(SOURCE/name).read_text().replace('.mjs','.js').encode()
+    body=(SOURCE/name).read_text(encoding='utf-8').replace('.mjs','.js').encode()
     (BUILD/deployed).write_bytes(body)
     files['studio/web/'+deployed]=body
 for name in ['admin.lua','admin-lib.lua','ssh-expire.sh','expiry.lua','scheduled.lua','acl.json']:
     files['studio/'+name]=(SOURCE/name).read_bytes()
-boot=(ROOT/'permanent/boot.sh').read_text()
+boot=(ROOT/'permanent/boot.sh').read_text(encoding='utf-8')
 boot=boot.replace("cat /proc/sys/kernel/random/boot_id",'''# Orbit assets are persisted in /etc; the vendor /www overlay is volatile.
 if [ -f "$OWNER_ROOT/studio/web/index.html" ]; then
     mkdir -p /www/owner
@@ -50,7 +50,7 @@ fi
 
 cat /proc/sys/kernel/random/boot_id''')
 files['boot.sh']=boot.encode()
-diagnostics=(ROOT/'permanent/owner-diagnostics.js').read_text()
+diagnostics=(ROOT/'permanent/owner-diagnostics.js').read_text(encoding='utf-8')
 diagnostics=diagnostics.replace("'Owner control enabled. '","'Owner control enabled. '")
 needle="'ISP provisioning and remote support are disabled at startup. These settings and diagnostics survive a restart. Check the live service states below.'"
 diagnostics=diagnostics.replace(needle,needle+", h('p', { style: { margin: '10px 0 0' } }, [h('a', { attrs: { href: '/owner/' }, style: { color: '#9c426d', fontWeight: '600' } }, 'Open Orbit owner dashboard →')])")
@@ -125,7 +125,7 @@ df -k /etc
 rm -rf /tmp/orbit-studio-install
 '''
 installer=installer.replace('PAYLOAD_SHA',hashlib.sha256(payload).hexdigest())
-(SOURCE/'install.sh').write_text(installer)
+(SOURCE/'install.sh').write_bytes(installer.encode('utf-8'))
 hashes={name:hashlib.sha256(body).hexdigest() for name,body in files.items()}
-(SOURCE/'build-manifest.json').write_text(json.dumps(hashes,indent=2)+'\n')
+(SOURCE/'build-manifest.json').write_bytes((json.dumps(hashes,indent=2)+'\n').encode('utf-8'))
 print(f'Built {len(files)} files, {len(payload)} byte payload')
