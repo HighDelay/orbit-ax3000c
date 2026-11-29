@@ -53,7 +53,7 @@ const lan=()=>list(state.data.interfaces?.interface).find(x=>x.interface==='lan'
 const address=()=>lan()['ipv4-address']?.[0]?.address||location.hostname;
 const serviceRunning=name=>Object.values(state.data.services?.[name]?.instances||{}).some(x=>x.running);
 const api=(object,method,params={},timeout)=>rpc(state.sid,object,method,params,timeout);
-const optionalData=new Set(['topology','conntrack','disk','speedtests','linkHistory','lanstatus','wifiadv','easymesh','speedCfg','routes4cfg','routes6cfg','opmode','alg','upnpd','ddns','portfwd','dmz','parental','website','dhcpres','remoteweb','captureStatus','nameList','config:aeiRebootTimer','config:aeiWiFiTimer','config:ddns']);
+const optionalData=new Set(['dataElements','topology','conntrack','disk','speedtests','linkHistory','lanstatus','wifiadv','easymesh','speedCfg','routes4cfg','routes6cfg','opmode','alg','upnpd','ddns','portfwd','dmz','parental','website','dhcpres','remoteweb','captureStatus','nameList','config:aeiRebootTimer','config:aeiWiFiTimer','config:ddns']);
 
 async function backend(action,values={},timeout=18000){
  const response=await fetch('/cgi-bin/orbit-admin',{method:'POST',headers:{'Content-Type':'application/json','X-Orbit-Request':'1'},body:JSON.stringify({sid:state.sid,action,...values}),signal:AbortSignal.timeout(timeout)});
@@ -121,7 +121,7 @@ function syncGuest(section){
  setChange('repacd','MAPConfig',option,guestOverride(original,settings),`Mesh copy · ${i?'5':'2.4'} GHz extra SSID`);
  const row=draft.changes.get(`repacd/MAPConfig/${option}`);if(row)row.secret=true;
 }
-$('#page-actions').addEventListener('input',event=>{if(event.target.id==='client-search'){state.search=event.target.value;const t=$('#client-table');if(t)t.innerHTML=clientTable();const w=$('#wired-table');if(w)w.innerHTML=wiredTable();}});
+$('#page-actions').addEventListener('input',event=>{if(event.target.id==='client-search'){state.search=event.target.value;const t=$('#client-table');if(t)t.innerHTML=clientTable();const w=$('#wired-table');if(w)w.innerHTML=wiredTable();if(state.page==='clients'&&state.tabs.clients==='connections')render();}});
 $('#page').addEventListener('input',event=>{
  const el=event.target;
  if(!el.dataset.config||el.tagName==='SELECT'||el.type==='checkbox')return;
@@ -215,9 +215,37 @@ function trafficGraph(){
 const portSelect=()=>`<select id="traffic-port" aria-label="Traffic interface" class="table-filter">${['eth0','eth1','br-lan'].map(x=>`<option ${state.port===x?'selected':''}>${x}</option>`).join('')}</select>`;
 function temperaturePanel(){return `<div class="sensor-grid">${sensors().map(s=>`<div class="sensor-card ${s.value>=85?'hot':''}"><p>${h(sensorNames[s.description]||s.description)}</p><div class="temp-value">${s.value}<span>°C</span></div><div class="thermal"><i style="width:${Math.max(4,Math.min(100,s.value))}%"></i></div><small>Min ${h(s.minValue)}° · Max ${h(s.maxValue)}°</small></div>`).join('')}</div><p class="mini-info">Chip temperatures, updated about once a minute.</p>`;}
 const width=mode=>{const n=String(mode||'').match(/\d+/)?.[0];return n?`${n} MHz`:'—';};
+// EasyMesh Data Elements (data_repo.data_element): radio airtime and the
+// firmware's own periodic channel scan, found with REA in libdata_element.so.
+function meshRadios(){
+ const dev=list(state.data.dataElements?.data)[0]?.['wfa-dataelements:Network']?.DeviceList?.[0];
+ const out={};
+ for(const r of list(dev?.RadioList)){
+  const op=list(r.CurrentOperatingClasses)[0]||{},band=Number(op.Class)>=115?5:2.4;
+  const scan=[],seen=new Set();let scanned='';
+  for(const sr of list(r.ScanResultList))for(const oc of list(sr.OpClassScanList))for(const c of list(oc.ChannelScanList)){
+   if(seen.has(c.Channel))continue;seen.add(c.Channel);scan.push({channel:Number(c.Channel),util:Number(c.Utilization),neighbors:Number(c.NumberOfNeighbors)||0});scanned=c.TimeStamp||scanned;
+  }
+  scan.sort((a,b)=>a.channel-b.channel);
+  out[band]={util:Number.isFinite(Number(r.Utilization))?Number(r.Utilization):null,channel:Number(op.Channel),scan,scanned};
+ }
+ return out;
+}
+const busyKind=u=>u>=60?'danger':u>=30?'warn':'';
+function airtimeMeter(u){if(u===null||u===undefined)return '';return `<span class="airtime ${busyKind(u)}" title="Share of airtime the channel is busy"><i style="width:${Math.max(2,Math.min(100,u))}%"></i></span><span class="airtime-label">${h(u)}% busy</span>`;}
+function channelLoadPanel(i){
+ const m=meshRadios()[i?5:2.4],r=state.data[i?'radio5':'radio24']||{},own=Number(r.channel)||m?.channel;
+ if(!m||!m.scan.length)return panel(`${i?'5':'2.4'} GHz channel load`,'From the firmware’s background scan',`<div class="empty-state">${icon('info')}<span>The firmware has not reported a channel scan yet.</span></div>`,'','','activity');
+ const bars=`<div class="channel-bars load-bars" role="img" aria-label="Channel utilization">${m.scan.map(c=>`<div class="channel-bar ${c.channel===own?'own':''}" title="Channel ${c.channel}: ${c.util}% busy${c.neighbors?`, ${c.neighbors} networks`:''}"><span class="bar-wrap"><span class="bar ${busyKind(c.util)}" style="height:${Math.max(3,c.util)}%"></span></span><small>${c.channel}</small></div>`).join('')}</div><div class="legend-meta"><span><i class="legend-dot own"></i>Your channel</span><span>Busy airtime per channel${m.scanned?` · scanned ${h(new Date(m.scanned).toLocaleTimeString())}`:''}</span></div>`;
+ let advice='';
+ if(!i){const allowed=allowedChannels(0),cands=m.scan.filter(c=>[1,6,11].includes(c.channel)&&allowed.includes(c.channel));
+  if(cands.length){const cur=cands.find(c=>c.channel===own),best=cands.reduce((a,b)=>b.util<a.util-3?b:a,cur||cands[0]);
+   advice=best.channel===own?`<div class="advice good">${icon('check')}<span>Channel ${own} is already the least busy of 1, 6 and 11 (${best.util}%).</span></div>`:`<div class="advice">${icon('info')}<span>Channel ${best.channel} is ${best.util}% busy, against ${cur?cur.util+'%':'unknown'} on channel ${own}.${cfg('ezmesh','MultiAP').EnableChannelSelection==='1'?' The mesh controller can still override manual channels.':''}</span>${btn(`Use channel ${best.channel}`,'use-channel','compact',`data-channel="${best.channel}"`)}</div>`;}}
+ return panel(`${i?'5':'2.4'} GHz channel load`,`Your radio: channel ${h(own||'—')}, ${m.util??'—'}% busy now`,bars+advice,'','','activity');
+}
 function radioStrip(s,i){
  const r=state.data[i?'radio5':'radio24']||{},up=state.data.radios?.[`wifi${i}`]?.up,count=clients().filter(c=>c.bandLabel===(i?'5 GHz':'2.4 GHz')).length;
- return `<div class="radio-strip"><span class="radio-badge ${i?'blue':''}">${icon('wifi')}<b>${i?'5':'2.4'}</b></span><div><h4>${h(cfg('wireless',s).ssid||'—')}</h4><p>Channel ${h(r.channel||'—')} · ${width(r.htmode)} · ${h(r.txpower??'—')} dBm · ${count} client${count===1?'':'s'}</p></div>${badge(up?'Active':'Down',up?'':'neutral')}</div>`;
+ return `<div class="radio-strip"><span class="radio-badge ${i?'blue':''}">${icon('wifi')}<b>${i?'5':'2.4'}</b></span><div><h4>${h(cfg('wireless',s).ssid||'—')}</h4><p>Channel ${h(r.channel||'—')} · ${width(r.htmode)} · ${h(r.txpower??'—')} dBm · ${count} client${count===1?'':'s'}</p><div class="airtime-row">${airtimeMeter(meshRadios()[i?5:2.4]?.util)}</div></div>${badge(up?'Active':'Down',up?'':'neutral')}</div>`;
 }
 function overview(){
  const info=state.data.info||{},mem=info.memory||{},used=mem.total?100*(mem.total-(mem.available??mem.free))/mem.total:0,cpu=sensors().find(s=>s.description==='A53SS'),ip=address(),cs=clients(),wired=wiredDevices().filter(d=>d.ip!==gatewayIP()&&d.ip);
@@ -264,9 +292,52 @@ function pageTabs(page,tabs){
  const cur=tabs.some(([id])=>id===state.tabs[page])?state.tabs[page]:tabs[0][0];state.tabs[page]=cur;
  return {cur,bar:`<div class="tabs" role="tablist">${tabs.map(([id,title,ic,count])=>`<button class="tab ${id===cur?'active':''}" role="tab" aria-selected="${id===cur}" data-action="page-tab" data-page="${page}" data-tab="${id}">${icon(ic)}<span>${title}</span>${count!==undefined?`<span class="tab-count">${count}</span>`:''}</button>`).join('')}</div>`};
 }
+const PROTO={1:'ICMP',2:'IGMP',6:'TCP',17:'UDP',58:'ICMPv6'};
+const SERVICE={53:'DNS',80:'HTTP',123:'NTP',443:'HTTPS',853:'DNS over TLS',993:'IMAPS',1900:'SSDP',3478:'STUN',5222:'XMPP',5228:'Google push',5353:'mDNS',8080:'HTTP alt',8443:'HTTPS alt'};
+const shortIP=ip=>String(ip||'').replace(/(^|:)0{1,3}(?=[0-9a-f])/gi,'$1').replace(/(:0)+:/,'::');
+function deviceLabel(ip){
+ if(!ip)return 'Unknown';if(ip===address())return 'This access point';if(ip===gatewayIP())return 'Upstream gateway';
+ const c=clients().find(x=>x.ip===ip);if(c)return c.name;
+ // The topology service also lists each device's IPv6 addresses.
+ const t=topologyDevices().find(x=>x.ip===ip||list(x.ipv6).some(a=>shortIP(a).toLowerCase()===shortIP(ip).toLowerCase()));
+ if(t){const w=clients().find(x=>normMac(x.mac)===normMac(t.mac));return nameOf(t.mac)||w?.name||(/^eth/.test(t.connect_method||'')?'Wired device':'Wireless device');}
+ return '';
+}
+// Global IPv6 clients share the LAN's /64 with the access point's own addresses.
+const v6prefix=ip=>{const full=shortIP(ip).toLowerCase();if(!full.includes(':'))return '';const [head]=full.split('::');return head.split(':').slice(0,4).join(':');};
+const lanPrefixes=()=>new Set(list(Object.values(state.data.topology||{})[0]?.ipv6).map(v6prefix).filter(x=>x.split(':').length===4));
+const isLocal=ip=>/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)||/^fe80:/i.test(ip)||lanPrefixes().has(v6prefix(ip))||!!deviceLabel(ip);
+function connectionGroups(){
+ const groups=new Map();
+ for(const e of list(state.data.conntrackTable?.entries)){
+  // Count each flow once, under the local end (the source when both are local).
+  const local=isLocal(e.src)||!isLocal(e.dst)?e.src:e.dst,remote=local===e.src?e.dst:e.src,port=local===e.src?e.dport:e.sport;
+  const g=groups.get(local)||{ip:local,count:0,bytes:0,remotes:new Map()};
+  g.count++;g.bytes+=(Number(e.rx_bytes)||0)+(Number(e.tx_bytes)||0);
+  const key=`${shortIP(remote)} · ${SERVICE[port]||`${PROTO[e.protocol]||'IP'} ${port||''}`.trim()}`;g.remotes.set(key,(g.remotes.get(key)||0)+(Number(e.rx_bytes)||0)+(Number(e.tx_bytes)||0));
+  groups.set(local,g);
+ }
+ return [...groups.values()].sort((a,b)=>b.bytes-a.bytes);
+}
+async function loadConnections(){
+ if(state.connLoading)return;state.connLoading=true;if(state.page==='clients')render();
+ try{state.data.conntrackTable=await api('oui.network','conntrack_table',{},20000);state.connTime=Date.now();}
+ catch(error){toast(`Could not read connections: ${error.message}`,true);}
+ finally{state.connLoading=false;if(state.page==='clients')render();}
+}
+function connectionsPanel(){
+ if(!state.data.conntrackTable&&!state.connLoading)setTimeout(loadConnections,0);
+ const groups=connectionGroups(),total=list(state.data.conntrackTable?.entries).length,filter=state.search.toLowerCase();
+ const rows=groups.filter(g=>`${g.ip} ${deviceLabel(g.ip)}`.toLowerCase().includes(filter)).slice(0,40).map(g=>{
+  const top=[...g.remotes.entries()].sort((a,b)=>b[1]-a[1]).slice(0,3).map(([k,v])=>`<small class="mono">${h(k)} · ${bytes(v)}</small>`).join('');
+  return [`<div class="client-name"><span class="client-icon">${icon(g.ip===address()?'router':'devices')}</span><div>${h(deviceLabel(g.ip)||'Device')}<small class="mono">${h(shortIP(g.ip))}</small></div></div>`,h(g.count),bytes(g.bytes),`<div class="remotes">${top||'—'}</div>`];
+ });
+ const head=`${state.connTime?`<span class="muted small">${total} connections · ${new Date(state.connTime).toLocaleTimeString()}</span>`:''}${btn(state.connLoading?'Reading…':'Refresh','conn-refresh','quiet compact',state.connLoading?'disabled':'','refresh')}`;
+ return panel('Active connections','Flows the access point is tracking, grouped by the local device',state.connLoading&&!total?'<div class="loading-state"><span class="spinner"></span>Reading the connection table…</div>':table(['Device','Connections','Traffic','Top destinations'],rows,'No connections are being tracked.')+`<p class="mini-info panel-note">Traffic is counted per connection since it started; hardware offload can delay these counters. Destinations are addresses, not names.</p>`,head,'full','activity');
+}
 function clientsView(){
- const t=pageTabs('clients',[['wifi','Wi-Fi','wifi',clients().length],['wired','Wired','ethernet',wiredDevices().length],['blocked','Blocked','lock',blockedMacs().length]]);
- return t.bar+(t.cur==='blocked'?blockedPanel():t.cur==='wifi'?panel('Wireless clients','Link rate is the negotiated PHY rate, not application throughput. RX/TX are from the access point’s side.',`<div id="client-table">${clientTable()}</div>`,'','full','wifi'):panel('Wired devices','Seen behind the Ethernet ports by the mesh topology service',`<div id="wired-table">${wiredTable()}</div>`,'','full','ethernet'))+banner('Names and addresses come from the access point’s neighbor, lease and topology tables. Your upstream router may know more.');
+ const t=pageTabs('clients',[['wifi','Wi-Fi','wifi',clients().length],['wired','Wired','ethernet',wiredDevices().length],['blocked','Blocked','lock',blockedMacs().length],['connections','Connections','activity']]);
+ return t.bar+(t.cur==='connections'?connectionsPanel():t.cur==='blocked'?blockedPanel():t.cur==='wifi'?panel('Wireless clients','Link rate is the negotiated PHY rate, not application throughput. RX/TX are from the access point’s side.',`<div id="client-table">${clientTable()}</div>`,'','full','wifi'):panel('Wired devices','Seen behind the Ethernet ports by the mesh topology service',`<div id="wired-table">${wiredTable()}</div>`,'','full','ethernet'))+banner('Names and addresses come from the access point’s neighbor, lease and topology tables. Your upstream router may know more.');
 }
 function wifi(){
  const tabs=[['primary','Networks','wifi'],['radios','Radios','sliders'],['guest','Guest & extra SSIDs','layers'],['mesh','Mesh','mesh'],['nearby','Nearby networks','radar']];
@@ -279,7 +350,7 @@ function wifi(){
    panel('Isolated guest network',isolated?'A guest bridge is configured. Verify guest connectivity before trusting isolation.':'A local IPv4 guest network on 192.168.50.0/24',`<p class="mini-info first">Creates a separate network with DHCP, DNS and Internet access. Blocks access to the access point and private networks. Guest IPv6 is disabled.</p>${isolated?`<div class="detail-list">${detail('Guest gateway',h(cfg('network','orbitguest').ipaddr))}${detail('Guest IPv6',badge('Disabled','neutral'))}</div>`:`<div class="modal-actions start">${btn('Prepare guest network','guest-plan','primary','','layers')}</div>`}<p class="mini-info">Then set passwords, enable the guest SSIDs and review the changes.</p>`,'','','layers')+`<div class="two-col">${guest.map((s,i)=>ssidSettings(s,i,true)).join('')}</div>`;
  }
  if(state.wifiTab==='mesh')content=meshSettings();
- if(state.wifiTab==='nearby')content=banner('A scan makes the radio briefly listen on other channels. Clients on that band, and mesh backhaul on 5 GHz, can pause for a few seconds.')+`<div class="two-col">${[0,1].map(nearbyBand).join('')}</div>`;
+ if(state.wifiTab==='nearby')content=`<div class="two-col">${[0,1].map(channelLoadPanel).join('')}</div>`+banner('Channel load above comes from the firmware’s own background scan and costs nothing. A manual scan lists the networks around you, but makes the radio briefly listen on other channels: clients on that band, and mesh backhaul on 5 GHz, can pause for a few seconds.')+`<div class="two-col">${[0,1].map(nearbyBand).join('')}</div>`;
  return `<div class="tabs" role="tablist">${tabs.map(([id,title,ic])=>`<button class="tab ${id===state.wifiTab?'active':''}" role="tab" aria-selected="${id===state.wifiTab}" data-action="wifi-tab" data-tab="${id}">${icon(ic)}<span>${title}</span></button>`).join('')}</div>${content}`;
 }
 function network(){
@@ -489,7 +560,7 @@ function sample(){
 function pageFormDirty(){
  return $$('#page input[type=file]').some(f=>f.files?.length)||$$('#page form').some(form=>[...form.elements].some(e=>e.type==='checkbox'||e.type==='radio'?e.checked!==e.defaultChecked:e.tagName==='SELECT'?[...e.options].some(o=>o.selected!==o.defaultSelected):'defaultValue' in e&&e.type!=='submit'&&e.type!=='button'&&e.value!==e.defaultValue));
 }
-function liveView(){return state.page==='overview'||state.page==='clients'&&state.tabs.clients!=='blocked'||state.page==='diagnostics'&&(state.tabs.diagnostics||'health')==='health';}
+function liveView(){return state.page==='overview'||state.page==='clients'&&!['blocked','connections'].includes(state.tabs.clients)||state.page==='diagnostics'&&(state.tabs.diagnostics||'health')==='health';}
 async function refreshHistory(){
  try{state.data.temperatureHistory=await api('data_repo.device_info.temperature','getTemperatureHistory',{name:state.sensor,limit:60});if(state.page==='diagnostics')render();}catch(error){toast(error.message,true);}
 }
@@ -501,7 +572,7 @@ async function refresh(full=false){
   radios:()=>api('network.wireless','status'),interfaces:()=>api('network.interface','dump'),
   bridge:()=>api('network.device','status',{name:'br-lan'}),eth0:()=>api('network.device','status',{name:'eth0'}),eth1:()=>api('network.device','status',{name:'eth1'}),
   clients24:()=>api('iwinfo','assoclist',{device:'ath0'}),clients5:()=>api('iwinfo','assoclist',{device:'ath1'}),
-  radio24:()=>api('iwinfo','info',{device:'ath0'}),radio5:()=>api('iwinfo','info',{device:'ath1'}),neighbors:()=>api('oui.network','arp_table'),topology:()=>api('network','topology'),conntrack:()=>api('oui.network','conntrack_count')
+  radio24:()=>api('iwinfo','info',{device:'ath0'}),radio5:()=>api('iwinfo','info',{device:'ath1'}),neighbors:()=>api('oui.network','arp_table'),dataElements:()=>api('data_repo.data_element','get'),topology:()=>api('network','topology'),conntrack:()=>api('oui.network','conntrack_count')
  };
  if(full){
   Object.assign(tasks,{board:()=>api('system','board'),leases:()=>api('oui.network','dhcp_leases'),routes:()=>api('oui.network','routes'),services:()=>api('service','list'),startup:()=>api('oui.system','init_list'),reboots:()=>api('reboot','history'),upgrades:()=>api('firmware','history'),temperatureHistory:()=>api('data_repo.device_info.temperature','getTemperatureHistory',{name:state.sensor,limit:60}),maintenance:()=>backend('status'),scheduleList:()=>backend('schedule_list'),disk:()=>api('oui.system','diskfree'),speedtests:()=>api('speedtest','history'),linkHistory:()=>api('data_repo.interface.link','getHistory',{}),
@@ -653,6 +724,7 @@ document.addEventListener('click',async event=>{
  try{
   if(action==='reconnect'&&state.pending?.reconnect){location.href=`${location.protocol}//${state.pending.reconnect}${location.port?':'+location.port:''}/owner/#recover=${encodeURIComponent(JSON.stringify(state.pending))}`;}
   else if(action==='wifi-tab'){state.wifiTab=el.dataset.tab;render();enter();}
+  else if(action==='conn-refresh')await loadConnections();
   else if(action==='page-tab'){state.tabs[el.dataset.page]=el.dataset.tab;sessionStorage.setItem('orbit_tabs',JSON.stringify(state.tabs));render();enter();}
   else if(action==='review-cancel')$('#review-dialog').close();
   else if(action==='guest-plan')prepareGuest();

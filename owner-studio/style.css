@@ -456,3 +456,12 @@ input[type=file]::file-selector-button{font:inherit;font-size:12px;font-weight:5
 .rf-lock[disabled]{opacity:.55}
 .rf-lock[disabled] .panel-head .pill{opacity:1}
 .rf-form{margin-top:4px}
+.airtime-row{display:flex;align-items:center;gap:8px;margin-top:7px}
+.airtime{display:inline-block;width:110px;height:4px;border-radius:4px;background:var(--line);overflow:hidden}
+.airtime i{display:block;height:100%;border-radius:4px;background:var(--green)}
+.airtime.warn i{background:var(--amber)}.airtime.danger i{background:var(--danger)}
+.airtime-label{font-size:11px;color:var(--faint)}
+.load-bars .bar.warn{background:var(--amber)}.load-bars .bar.danger{background:var(--danger)}
+.load-bars .channel-bar.own .bar{background:var(--accent)}
+.remotes small{display:block;margin-top:2px;color:var(--muted)}
+.panel-note{padding:0 20px 16px}

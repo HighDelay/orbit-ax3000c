@@ -8,10 +8,10 @@ Orbit is a self-hosted owner dashboard for the FPT AP-AX3000C v1 (Qualcomm IPQ50
 
 | Page | What it does |
 | --- | --- |
-| Overview | Live port traffic, CPU temperature and load, memory, uptime, radios, temperatures and the strongest clients |
-| Clients | Wi-Fi and wired devices with signal, link rates and traffic; device nicknames; block or unblock devices |
+| Overview | Live port traffic, CPU temperature and load, memory, uptime, radios with channel airtime, temperatures and the strongest clients |
+| Clients | Wi-Fi and wired devices with signal, link rates and traffic; active connections per device; device nicknames; block or unblock devices |
 | Diagnostics | Chip temperatures and history, port counters, speed test (manual and scheduled), private packet capture, restart and power-loss summary, link events, logs, ping/traceroute (IPv4/IPv6), DNS lookup, redacted support bundle |
-| Wi-Fi & mesh | SSIDs and passwords, channels, width, transmit power, beacon/DTIM, OFDMA, MU-MIMO, U-APSD, A-MSDU, TWT, DFS, roaming and steering, guest network, Qualcomm mesh settings, nearby-network scan with a channel suggestion |
+| Wi-Fi & mesh | SSIDs and passwords, channels, width, transmit power, beacon/DTIM, OFDMA, MU-MIMO, U-APSD, A-MSDU, TWT, DFS, roaming and steering, guest network, Qualcomm mesh settings, per-channel load from the firmware's background scan, nearby-network scan with a channel suggestion |
 | Network & DNS | Management address, resolver, bridge options, Ethernet ports with loop/CRC status, static routes, router-mode features (see below) |
 | Firewall | Existing rules and your own rules; system and ISP rules are protected |
 | Administration | Device details, timed root SSH, admin/root passwords, backup/restore, manual firmware install, factory reset, ISP service switches, services, schedules and the stock reboot/Wi-Fi timers |

@@ -60,6 +60,11 @@ try{
  await page.locator('#diagnostic-form input[name="host"]').fill('192.168.1.1');await page.locator('#diagnostic-form button[type="submit"]').click();
  await page.waitForFunction(()=>!document.querySelector('#diagnostic-output').textContent.includes('Running bounded'));
  await ptab(page,'diagnostics:health');await ptab(page,'diagnostics:logs');assert((await page.locator('#diagnostic-output').innerText()).includes('packets'));pass('Capture and support tools are present and network-check output survives re-rendering');
+ await nav('overview');await page.waitForTimeout(800);assert((await page.locator('.airtime-label').count())>=1);
+ await nav('wifi');await page.locator('[data-action="wifi-tab"][data-tab="nearby"]').click();await page.waitForTimeout(500);assert.equal(await page.locator('.load-bars').count(),2);
+ pass('Radio airtime and firmware channel load come from EasyMesh data elements without a scan');
+ await nav('clients');await ptab(page,'clients:connections');await page.waitForFunction(()=>document.querySelectorAll('#page tbody tr').length>0,null,{timeout:20000});
+ assert((await page.locator('#page').innerText()).includes('Active connections'));pass('Active connections are grouped by local device');
  await page.screenshot({path:out+'administration-dark.png',fullPage:true});
  await page.locator('#theme-button').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');await nav('overview');await page.screenshot({path:out+'overview-light.png',fullPage:true});pass('Light theme uses the pink accent');
  await page.reload();await page.locator('.stat-card').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');pass('Theme preference survives reload');
