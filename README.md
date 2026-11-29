@@ -4,8 +4,6 @@
 
 Orbit is a self-hosted owner dashboard for the FPT AP-AX3000C v1 (Qualcomm IPQ5018, vendor OpenWrt 19.07 firmware). It runs entirely on the access point, needs no cloud account, and sits next to the stock web UI, which keeps working.
 
-The investigation behind it — why the unit kept restarting, how FPT can push firmware and run remote commands, and what a community OpenWrt install would involve — is in [REPORT.md](REPORT.md).
-
 ## Features
 
 | Page | What it does |

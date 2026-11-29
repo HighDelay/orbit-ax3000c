@@ -7,7 +7,6 @@
 !.gitattributes
 !README.md
 !LICENSE
-!REPORT.md
 
 !router-askpass.sh
 !temporary_test_client.py
