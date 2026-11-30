@@ -857,17 +857,23 @@ async function runScan(band){
  catch(error){toast(`Scan failed: ${error.message}`,true);}
  finally{state.scanning=null;if(state.page==='wifi')render();}
 }
+// The firmware's speedtest.running reads /tmp/speedtest.json and answers
+// res=1 when that file is missing, which is also the case after every
+// restart. Whether a test is really running is decided by the process.
+const speedtestProcess=async()=>(await backend('speedtest_state',{},10000)).running===true;
 async function runSpeedtest(){
  if(state.pending)throw new Error('Finish the confirmation window first.');
- const status=await api('speedtest','running');if(status.res===1)throw new Error('A speed test is already running.');
+ if(await speedtestProcess())throw new Error('A speed test is already running.');
  await api('speedtest','start',{},20000);state.speedtest={running:true};render();
- const deadline=Date.now()+150000;
+ const started=Date.now(),deadline=started+150000;
  try{
   while(Date.now()<deadline){
    await new Promise(r=>setTimeout(r,2500));
    const s=await api('speedtest','running');state.speedtest={running:s.res===1,server:s.sv,dn:s.dn,up:s.up};
    if(state.page==='diagnostics'&&!$('#page').contains(document.activeElement))render();
    if(s.res!==1)break;
+   // The test program exited without writing a result: stop waiting.
+   if(Date.now()-started>8000&&!await speedtestProcess())break;
   }
   state.data.speedtests=await api('speedtest','history');toast('Speed test finished.');
  }finally{state.speedtest=null;if(state.page==='diagnostics')render();}
