@@ -99,6 +99,11 @@ try{
  const sp=await page.locator('#page').innerText();assert(/iperf3 -c \d+\.\d+\.\d+\.\d+ -R/.test(sp));assert(sp.includes('Listening'));
  await page.locator('[data-action="iperf-stop"]').click();await page.locator('[data-action="iperf-start"]').first().waitFor({timeout:20000});
  pass('Local iperf3 speed test opens a time-limited server, shows client commands and stops');
+ await nav('system');await ptab(page,'system:maintenance');await page.locator('section:has(h3:text("Histories & stored data")) tbody tr').first().waitFor();
+ const hist=await page.locator('section:has(h3:text("Histories & stored data"))').innerText();for(const k of ['Restart history','Firmware crash dumps','System and kernel logs'])assert(hist.includes(k),k);
+ await page.locator('[data-action="history-clear"][data-kind="restarts"]').click();await page.locator('#action-dialog').waitFor({state:'visible'});
+ assert((await page.locator('#action-description').innerText()).includes('copy'));await page.locator('#action-dialog button[value="cancel"]').click();await page.locator('#action-dialog').waitFor({state:'hidden'});
+ pass('Histories panel lists clearable records with confirmation (cancelled, nothing cleared)');
  await page.screenshot({path:out+'administration-dark.png',fullPage:true});
  await page.locator('#theme-button').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');await nav('overview');await page.screenshot({path:out+'overview-light.png',fullPage:true});pass('Light theme uses the pink accent');
  await page.reload();await page.locator('.stat-card').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');pass('Theme preference survives reload');

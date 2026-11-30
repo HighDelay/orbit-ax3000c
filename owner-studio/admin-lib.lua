@@ -397,10 +397,10 @@ function M.iperf_start(conn,minutes)
  local loop=string.format([==[echo $$ > %s/loop.pid
 while [ "$(date +%%s)" -lt %d ]; do
  iperf3 -s -1 -J -B %s -p 5201 --rcv-timeout 15000 > %s/run.json 2>/dev/null & p=$!; echo $p > %s/server.pid; wait $p
- if grep -q '"sum_received"' %s/run.json 2>/dev/null; then mv %s/run.json %s/r-$(date +%%s).json; ls -t %s/r-*.json | tail -n +11 | xargs rm -f 2>/dev/null; fi
+ if grep -q '"remote_host"' %s/run.json 2>/dev/null && ! grep -q '"error"' %s/run.json 2>/dev/null; then mv %s/run.json %s/r-$(date +%%s).json; ls -t %s/r-*.json | tail -n +11 | xargs rm -f 2>/dev/null; fi
  rm -f %s/run.json
 done
-rm -f %s/loop.pid %s/server.pid %s/deadline]==],D,deadline,ip,D,D,D,D,D,D,D,D,D,D)
+rm -f %s/loop.pid %s/server.pid %s/deadline]==],D,deadline,ip,D,D,D,D,D,D,D,D,D,D,D)
  assert(M.exec('/bin/sh -c '..M.quote(loop)..' </dev/null >/dev/null 2>&1 &'),'Unable to start the iperf3 server')
  local watchdog=string.format('echo $$ > %s/watchdog.pid; sleep %d; for n in loop server; do p=$(cat %s/$n.pid 2>/dev/null); [ -n "$p" ] && kill $p 2>/dev/null; done; rm -f %s/*.pid %s/deadline',D,minutes*60+2,D,D,D)
  assert(M.exec('/bin/sh -c '..M.quote(watchdog)..' </dev/null >/dev/null 2>&1 &'),'Unable to start the timer')
@@ -432,9 +432,56 @@ function M.iperf_status(conn)
     item.bps_reverse=num(rr.bits_per_second)
    end
    if type(e.sum)=='table' then item.jitter_ms=num(e.sum.jitter_ms);item.lost_percent=num(e.sum.lost_percent);item.bps=item.bps or num(e.sum.bits_per_second) end
-   r.results[#r.results+1]=item
+   if item.client and (item.bps or 0)>0 then r.results[#r.results+1]=item end
   end
  end
  return r
+end
+-- Histories the owner may clear. Fixed kinds and fixed paths only. The
+-- firmware's {"records":[...]} files are emptied in place (same inode and
+-- mode); restart and firmware records keep one copy of the previous file.
+M.history_copies=M.root..'/history'
+local record_files={speedtest='/etc/speedtest.json',restarts='/etc/reboothistory.json',firmware='/etc/fwhistory.json'}
+local function records(path)
+ local d=M.decode(M.read(path,262144))
+ if not d or type(d.records)~='table' then return nil end
+ return #d.records
+end
+local function kb(cmd) return tonumber(M.capture('{ '..cmd..'; } 2>/dev/null',64):match('^%s*(%d+)') or '') or 0 end
+function M.history_info()
+ return {
+  speedtest={count=records(record_files.speedtest),storage='flash'},
+  restarts={count=records(record_files.restarts),storage='flash'},
+  firmware={count=records(record_files.firmware),storage='flash'},
+  iperf={count=kb('ls '..M.iperf_dir..'/r-*.json 2>/dev/null | wc -l'),storage='RAM'},
+  traffic={kb=kb('du -sk /tmp/rrd | cut -f1'),storage='RAM'},
+  logs={kb=math.floor(kb('wc -c < /var/log/messages')/1024),storage='RAM'},
+  crashdumps={kb=kb('du -sk /aeimnt/rt_app/crash_dump | cut -f1'),count=kb('ls /aeimnt/rt_app/crash_dump/*/*.core.gz 2>/dev/null | wc -l'),storage='flash'},
+ }
+end
+function M.history_clear(kind)
+ local file=record_files[kind]
+ if file then
+  if records(file)==nil then error('The firmware history file has an unexpected format; nothing was changed') end
+  if kind~='speedtest' then
+   M.exec('mkdir -p '..M.history_copies..' && chmod 700 '..M.history_copies)
+   assert(M.exec('cp '..file..' '..M.history_copies..'/'..kind..'-before-clear.json'),'Unable to keep a copy')
+  end
+  M.write('/tmp/orbit-history.json','{"records":[]}\n')
+  assert(M.exec('cat /tmp/orbit-history.json > '..file),'Unable to clear '..kind)
+  os.remove('/tmp/orbit-history.json')
+ elseif kind=='iperf' then M.exec('rm -f '..M.iperf_dir..'/r-*.json')
+ elseif kind=='traffic' then
+  local running=M.exec('pidof collectd >/dev/null 2>&1')
+  if running then M.exec('/etc/init.d/collectd stop >/dev/null 2>&1') end
+  M.exec('rm -rf /tmp/rrd/*')
+  if running then M.exec('/etc/init.d/collectd start >/dev/null 2>&1') end
+ elseif kind=='logs' then
+  M.exec(': > /var/log/messages; dmesg -c >/dev/null 2>&1; /etc/init.d/log restart >/dev/null 2>&1')
+ elseif kind=='crashdumps' then
+  M.exec('rm -f /aeimnt/rt_app/crash_dump/*/*.core.gz')
+ else error('Unknown history') end
+ M.exec('logger -t orbit '..M.quote('Owner cleared '..kind..' history'))
+ return M.history_info()
 end
 return M

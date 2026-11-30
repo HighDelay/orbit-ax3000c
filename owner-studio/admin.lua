@@ -170,10 +170,12 @@ local function action()
  elseif a=='iperf_status' then return M.iperf_status(conn)
  elseif a=='iperf_start' then write_allowed();return M.iperf_start(conn,input.minutes)
  elseif a=='iperf_stop' then write_allowed();return M.iperf_stop()
+ elseif a=='history_info' then return M.history_info()
+ elseif a=='history_clear' then write_allowed();if type(input.kind)~='string' then error('Invalid request') end;return M.history_clear(input.kind)
  end
  error('Unknown owner operation')
 end
-local mutate=input.action~='status' and input.action~='schedule_list' and input.action~='capture_status' and input.action~='names_get' and input.action~='tailscale_status' and input.action~='iperf_status'
+local mutate=input.action~='status' and input.action~='schedule_list' and input.action~='capture_status' and input.action~='names_get' and input.action~='tailscale_status' and input.action~='iperf_status' and input.action~='history_info'
 if mutate and not M.exec('mkdir /tmp/orbit-admin-lock 2>/dev/null') then
  -- uhttpd kills CGIs after 60 s; a lock older than that is left over.
  local made=tonumber(M.capture('date -r /tmp/orbit-admin-lock +%s 2>/dev/null',32):match('%d+') or '')
