@@ -167,10 +167,13 @@ local function action()
  elseif a=='tailscale_logout' then write_allowed();return M.ts_logout()
  elseif a=='tailscale_share' then write_allowed();if type(input.on)~='boolean' then error('Invalid request') end;return M.ts_share(conn,input.on)
  elseif a=='wake' then write_allowed();return M.wake(input.mac)
+ elseif a=='iperf_status' then return M.iperf_status(conn)
+ elseif a=='iperf_start' then write_allowed();return M.iperf_start(conn,input.minutes)
+ elseif a=='iperf_stop' then write_allowed();return M.iperf_stop()
  end
  error('Unknown owner operation')
 end
-local mutate=input.action~='status' and input.action~='schedule_list' and input.action~='capture_status' and input.action~='names_get' and input.action~='tailscale_status'
+local mutate=input.action~='status' and input.action~='schedule_list' and input.action~='capture_status' and input.action~='names_get' and input.action~='tailscale_status' and input.action~='iperf_status'
 if mutate and not M.exec('mkdir /tmp/orbit-admin-lock 2>/dev/null') then
  -- uhttpd kills CGIs after 60 s; a lock older than that is left over.
  local made=tonumber(M.capture('date -r /tmp/orbit-admin-lock +%s 2>/dev/null',32):match('%d+') or '')

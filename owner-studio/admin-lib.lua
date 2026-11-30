@@ -366,4 +366,75 @@ function M.wake(mac)
  M.exec('logger -t orbit '..M.quote('Owner sent Wake-on-LAN to '..mac))
  return {sent=true,mac=mac}
 end
+-- Local speed test: a time-limited iperf3 server on the LAN address. Each
+-- test runs a fresh one-off server (-1) writing JSON; a watchdog ends the
+-- window. Only the last ten results are kept, in RAM.
+M.iperf_dir='/tmp/orbit-iperf'
+local function lan_address(conn)
+ local a=(M.call(conn,'network.interface.lan','status',{})['ipv4-address'] or {})[1]
+ if not a or type(a.address)~='string' or not a.address:match('^%d+%.%d+%.%d+%.%d+$') then error('LAN IPv4 address unavailable') end
+ return a.address
+end
+local function iperf_pid(name)
+ local pid=(M.read(M.iperf_dir..'/'..name..'.pid',32) or ''):match('^(%d+)')
+ return pid and M.exec('kill -0 '..pid..' 2>/dev/null') and pid or nil
+end
+function M.iperf_stop()
+ for _,n in ipairs({'watchdog','loop','server'}) do local pid=iperf_pid(n);if pid then M.exec('kill '..pid..' 2>/dev/null') end end
+ M.exec('rm -f '..M.iperf_dir..'/*.pid '..M.iperf_dir..'/deadline '..M.iperf_dir..'/run.json')
+ return M.iperf_status()
+end
+function M.iperf_start(conn,minutes)
+ if minutes~=5 and minutes~=15 and minutes~=30 then error('Choose 5, 15 or 30 minutes') end
+ if not M.exec('command -v iperf3 >/dev/null 2>&1') then error('This firmware has no iperf3') end
+ if iperf_pid('loop') then M.iperf_stop() end
+ if M.capture('netstat -ln 2>/dev/null | grep ":5201 "',1024):match('%S') then error('Port 5201 is already in use') end
+ local ip=lan_address(conn)
+ local deadline=os.time()+minutes*60
+ M.exec('mkdir -p '..M.iperf_dir..' && chmod 700 '..M.iperf_dir)
+ M.write(M.iperf_dir..'/deadline',tostring(deadline))
+ local D=M.iperf_dir
+ local loop=string.format([==[echo $$ > %s/loop.pid
+while [ "$(date +%%s)" -lt %d ]; do
+ iperf3 -s -1 -J -B %s -p 5201 --rcv-timeout 15000 > %s/run.json 2>/dev/null & p=$!; echo $p > %s/server.pid; wait $p
+ if grep -q '"sum_received"' %s/run.json 2>/dev/null; then mv %s/run.json %s/r-$(date +%%s).json; ls -t %s/r-*.json | tail -n +11 | xargs rm -f 2>/dev/null; fi
+ rm -f %s/run.json
+done
+rm -f %s/loop.pid %s/server.pid %s/deadline]==],D,deadline,ip,D,D,D,D,D,D,D,D,D,D)
+ assert(M.exec('/bin/sh -c '..M.quote(loop)..' </dev/null >/dev/null 2>&1 &'),'Unable to start the iperf3 server')
+ local watchdog=string.format('echo $$ > %s/watchdog.pid; sleep %d; for n in loop server; do p=$(cat %s/$n.pid 2>/dev/null); [ -n "$p" ] && kill $p 2>/dev/null; done; rm -f %s/*.pid %s/deadline',D,minutes*60+2,D,D,D)
+ assert(M.exec('/bin/sh -c '..M.quote(watchdog)..' </dev/null >/dev/null 2>&1 &'),'Unable to start the timer')
+ M.exec('sleep 1')
+ M.exec('logger -t orbit '..M.quote('Owner started a '..minutes..'-minute iperf3 speed test server'))
+ return M.iperf_status(conn)
+end
+local function num(v) return type(v)=='number' and v or nil end
+function M.iperf_status(conn)
+ local r={running=iperf_pid('loop')~=nil,deadline=tonumber(M.read(M.iperf_dir..'/deadline',32) or ''),port=5201,results={}}
+ if r.deadline then r.deadline=r.deadline*1000 end
+ if conn then local ok,ip=pcall(lan_address,conn);if ok then r.address=ip end end
+ local files=M.capture('ls -t '..M.iperf_dir..'/r-*.json 2>/dev/null',4096)
+ for f in files:gmatch('[^\n]+') do
+  local d=M.decode(M.read(f,1048576))
+  if d and type(d.start)=='table' and type(d['end'])=='table' then
+   local st,e=d.start,d['end'];local ts=type(st.test_start)=='table' and st.test_start or {}
+   local c=type(st.connected)=='table' and type(st.connected[1])=='table' and st.connected[1] or {}
+   local recv=type(e.sum_received)=='table' and e.sum_received or {};local sent=type(e.sum_sent)=='table' and e.sum_sent or {}
+   local item={time=type(st.timestamp)=='table' and num(st.timestamp.timesecs) or nil,client=type(c.remote_host)=='string' and c.remote_host or nil,
+    protocol=type(ts.protocol)=='string' and ts.protocol or 'TCP',streams=num(ts.num_streams),duration=num(recv.seconds) or num(ts.duration),
+    reverse=ts.reverse==1,bidir=ts.bidir==1,bps=num(recv.bits_per_second),retransmits=num(sent.retransmits)}
+   -- In reverse (download) tests the access point sends, and its own JSON
+   -- carries only the sent rate; the receiver figure is the client's.
+   if item.reverse and not (item.bps and item.bps>0) then item.bps=num(sent.bits_per_second) end
+   if not item.reverse then item.retransmits=nil end
+   if item.bidir then
+    local rr=type(e.sum_received_bidir_reverse)=='table' and e.sum_received_bidir_reverse or {}
+    item.bps_reverse=num(rr.bits_per_second)
+   end
+   if type(e.sum)=='table' then item.jitter_ms=num(e.sum.jitter_ms);item.lost_percent=num(e.sum.lost_percent);item.bps=item.bps or num(e.sum.bits_per_second) end
+   r.results[#r.results+1]=item
+  end
+ end
+ return r
+end
 return M

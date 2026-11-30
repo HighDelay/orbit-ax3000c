@@ -4,6 +4,8 @@ import {chromium} from 'playwright-core';
 const HOST=process.env.AX3000C_HOST;if(!HOST)throw new Error('Set AX3000C_HOST to the access point address');
 const out=new URL('./screenshots/',import.meta.url).pathname;
 await fs.mkdir(out,{recursive:true});
+const resultsDir=new URL('../private/evidence/',import.meta.url);
+await fs.mkdir(resultsDir,{recursive:true,mode:0o700});
 const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true});
 const context=await browser.newContext({viewport:{width:1512,height:1100},timezoneId:'Asia/Ho_Chi_Minh',acceptDownloads:true});
 await context.addInitScript(sid=>{if(!sessionStorage.getItem('orbit_sid'))sessionStorage.setItem('orbit_sid',sid);},process.env.AX3000C_TEST_SID);
@@ -92,6 +94,11 @@ try{
  await ptab(page,'clients:wake');const fb=page.locator('.table-search').first();
  if(await fb.count()){const all=await page.locator('#page tbody tr:not([hidden])').count();await fb.fill('zz-no-such-device');assert.equal(await page.locator('#page tbody tr:not([hidden])').count(),0);await fb.fill('');assert.equal(await page.locator('#page tbody tr:not([hidden])').count(),all);}
  pass('Table headers sort by value (ascending, descending, off) and long tables filter in place');
+ await nav('diagnostics');await ptab(page,'diagnostics:speed');await page.waitForTimeout(1500);
+ await page.locator('[data-action="iperf-start"][data-minutes="5"]').click();await page.locator('[data-action="iperf-stop"]').waitFor({timeout:20000});
+ const sp=await page.locator('#page').innerText();assert(/iperf3 -c \d+\.\d+\.\d+\.\d+ -R/.test(sp));assert(sp.includes('Listening'));
+ await page.locator('[data-action="iperf-stop"]').click();await page.locator('[data-action="iperf-start"]').first().waitFor({timeout:20000});
+ pass('Local iperf3 speed test opens a time-limited server, shows client commands and stops');
  await page.screenshot({path:out+'administration-dark.png',fullPage:true});
  await page.locator('#theme-button').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');await nav('overview');await page.screenshot({path:out+'overview-light.png',fullPage:true});pass('Light theme uses the pink accent');
  await page.reload();await page.locator('.stat-card').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');pass('Theme preference survives reload');
@@ -101,4 +108,4 @@ try{
  await page.locator('#login-form input[name="password"]').fill(process.env.AX3000C_ADMIN_PASSWORD);await page.locator('#login-form button[type="submit"]').click();await page.locator('#login-overlay').waitFor({state:'hidden'});assert.equal(await page.locator('#login-form input[name="password"]').inputValue(),'');pass('Sign out, invalid-password rejection and normal admin sign in work without retaining the password');
  assert.deepEqual(errors,[]);pass('No uncaught browser errors');
 }catch(error){console.error('FAIL '+error.message);await page.screenshot({path:out+'check-failure.png',fullPage:true});throw error;}
-finally{await fs.writeFile(new URL('../studio-browser-results.json',import.meta.url),JSON.stringify({checks,errors},null,2));await browser.close();}
+finally{await fs.writeFile(new URL('studio-browser-results.json',resultsDir),JSON.stringify({checks,errors},null,2),{mode:0o600});await browser.close();}

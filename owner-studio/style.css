@@ -486,3 +486,7 @@ input[type=file]::file-selector-button{font:inherit;font-size:12px;font-weight:5
 .table-tools .search-wrap{flex:0 1 280px}
 .table-tools .search-wrap input.table-search,.table-tools .search-wrap input.table-search:focus{width:100%;font-size:12px;padding:6px 0;border:0;box-shadow:none;outline:none;background:none}
 .panel.full .table-tools{padding:14px 20px 0}
+.cmds{display:grid;gap:8px;margin:14px 0 4px}
+.cmd-row{display:grid;grid-template-columns:150px 1fr auto;align-items:center;gap:12px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--input)}
+.cmd-row code{font-size:13px;overflow-x:auto;white-space:nowrap}
+@media (max-width:720px){.cmd-row{grid-template-columns:1fr auto}.cmd-row>span{grid-column:1/-1}}
