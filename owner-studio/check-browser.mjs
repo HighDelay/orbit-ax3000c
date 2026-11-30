@@ -84,6 +84,14 @@ try{
  await nav('clients');await ptab(page,'clients:wake');await page.locator('#wake-form input[name="mac"]').fill('not-a-mac');await page.locator('#wake-form button[type="submit"]').click();await page.waitForTimeout(400);
  assert(await page.locator('.toast.error').filter({hasText:'MAC address'}).count()>0);
  pass('Wake-on-LAN validates the MAC address before sending');
+ await ptab(page,'clients:wifi');const ct='#client-table table',heads=await page.locator(`${ct} th`).allInnerTexts(),si=heads.findIndex(x=>/signal/i.test(x));
+ const sig=async()=>(await page.locator(`${ct} tbody tr`).evaluateAll((r,i)=>r.map(x=>parseInt(x.cells[i]?.innerText)),si)).filter(Number.isFinite);
+ await page.locator(`${ct} th`).nth(si).locator('button').click();const up=await sig();assert.deepEqual(up,[...up].sort((a,b)=>a-b));
+ await page.locator(`${ct} th`).nth(si).locator('button').click();const down=await sig();assert.deepEqual(down,[...down].sort((a,b)=>b-a));
+ await page.locator(`${ct} th`).nth(si).locator('button').click();assert.equal(await page.locator(`${ct} th[aria-sort="ascending"],${ct} th[aria-sort="descending"]`).count(),0);
+ await ptab(page,'clients:wake');const fb=page.locator('.table-search').first();
+ if(await fb.count()){const all=await page.locator('#page tbody tr:not([hidden])').count();await fb.fill('zz-no-such-device');assert.equal(await page.locator('#page tbody tr:not([hidden])').count(),0);await fb.fill('');assert.equal(await page.locator('#page tbody tr:not([hidden])').count(),all);}
+ pass('Table headers sort by value (ascending, descending, off) and long tables filter in place');
  await page.screenshot({path:out+'administration-dark.png',fullPage:true});
  await page.locator('#theme-button').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');await nav('overview');await page.screenshot({path:out+'overview-light.png',fullPage:true});pass('Light theme uses the pink accent');
  await page.reload();await page.locator('.stat-card').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');pass('Theme preference survives reload');

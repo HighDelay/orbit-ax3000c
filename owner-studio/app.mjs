@@ -43,7 +43,42 @@ const link=(text,href,ic='arrowRight')=>`<a class="text-link" href="${href}">${t
 const firmware=()=>state.data.board?.release?.revision?`FPT ${state.data.board.release.revision}`:'FPT firmware';
 const privateMAC=mac=>/^.[26ae]/i.test(mac||'');
 function linkSpeed(port){const m=/^(\d+)([FH])?$/.exec(port?.speed||'');if(!port?.carrier||!m)return 'No link';const n=Number(m[1]);return `${n>=1000?`${n/1000} Gbps`:`${n} Mbps`}${m[2]==='H'?' · half duplex':''}`;}
-const table=(heads,rows,empty='Nothing to show yet.')=>`<div class="table-wrap"><table><thead><tr>${heads.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(cells=>`<tr>${cells.map(x=>`<td>${x??'—'}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${heads.length}" class="muted">${h(empty)}</td></tr>`}</tbody></table></div>`;
+// Tables: click a header to sort (ascending, descending, off); tables with
+// six or more rows get a filter box. Sort choices persist in this browser.
+const tableSeq={};
+const strip=html=>String(html??'').replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/\s+/g,' ').trim();
+const UNITS={B:1,KB:1e3,MB:1e6,GB:1e9,TB:1e12,'B/s':1,'KB/s':1e3,'MB/s':1e6,'GB/s':1e9,Kbps:1e3,Mbps:1e6,Gbps:1e9,dBm:1,'°C':1,'%':1,ms:1,s:1};
+function sortKey(html){
+ // The first line of a cell is its main value; <small> lines are details.
+ const t=strip(String(html??'').split(/<small|<br/i)[0]);
+ if(!t||t==='—'||/^unknown$/i.test(t))return null;
+ let m=t.match(/^(-?\d+(?:\.\d+)?)\s*([A-Za-z°%/]+)?$/);if(m&&(!m[2]||UNITS[m[2]]))return Number(m[1])*(UNITS[m[2]]||1);
+ m=t.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)(?:\/(\d+))?$/);if(m)return ((+m[1]*256+ +m[2])*256+ +m[3])*256+ +m[4]+(+m[5]||0)/100;
+ m=t.match(/^(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?$/);if(m&&m[0])return (+m[1]||0)*86400+(+m[2]||0)*3600+(+m[3]||0)*60+(+m[4]||0);
+ m=t.match(/^(\d+)\s*\/\s*(\d+)$/);if(m)return +m[1]+ +m[2];
+ return t.toLowerCase();
+}
+const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
+function compareKeys(a,b){
+ if(a===null||b===null)return a===null?(b===null?0:1):-1;
+ if(typeof a==='number'&&typeof b==='number')return a-b;
+ if(typeof a==='number')return -1;if(typeof b==='number')return 1;
+ return collator.compare(a,b);
+}
+const sorts=(()=>{try{return JSON.parse(localStorage.getItem('orbit_sorts')||'{}');}catch{return {};}})();
+const filters={};
+function table(heads,rows,empty='Nothing to show yet.'){
+ const base=`${state.page}:${heads.map(strip).join('|')}`,n=tableSeq[base]=(tableSeq[base]||0)+1,key=n>1?`${base}#${n}`:base;
+ const sort=sorts[key];let shown=rows;
+ if(sort&&heads[sort.col]!==undefined){
+  shown=rows.map((cells,i)=>({cells,i,k:sortKey(cells[sort.col])})).sort((a,b)=>{const c=compareKeys(a.k,b.k);return (a.k===null||b.k===null?c:c*sort.dir)||a.i-b.i;}).map(x=>x.cells);
+ }
+ const filter=filters[key]||'',match=cells=>!filter||cells.map(strip).join(' ').toLowerCase().includes(filter.toLowerCase());
+ const th=(x,i)=>{const label=strip(x);if(!label)return `<th>${x}</th>`;const dir=sort?.col===i?sort.dir:0;
+  return `<th aria-sort="${dir>0?'ascending':dir<0?'descending':'none'}"><button type="button" class="th-sort ${dir?'active':''}" data-sort-key="${h(key)}" data-col="${i}" title="Sort by ${h(label)}">${x}<span class="sort-mark" aria-hidden="true">${dir>0?'▲':dir<0?'▼':'↕'}</span></button></th>`;};
+ const tools=rows.length>=6?`<div class="table-tools"><span class="search-wrap">${icon('search')}<input type="search" class="table-search" data-filter-key="${h(key)}" value="${h(filter)}" aria-label="Filter rows" placeholder="Filter ${rows.length} rows" autocomplete="off"></span><span class="table-count muted small" data-count-key="${h(key)}">${filter?`${shown.filter(match).length} of ${rows.length}`:''}</span></div>`:'';
+ return `${tools}<div class="table-wrap"><table data-table-key="${h(key)}"><thead><tr>${heads.map(th).join('')}</tr></thead><tbody>${shown.length?shown.map(cells=>`<tr ${match(cells)?'':'hidden'}>${cells.map(x=>`<td>${x??'—'}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${heads.length}" class="muted">${h(empty)}</td></tr>`}</tbody></table></div>`;
+}
 const list=value=>Array.isArray(value)?value:value?[value]:[];
 const clock=n=>`${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;
 const routerClock=()=>{const t=state.data.info?.localtime;return Number.isFinite(t)?new Date(t*1000).toLocaleString([],{timeZone:'UTC',dateStyle:'medium',timeStyle:'short'}):'unknown';};
@@ -177,7 +212,7 @@ function syncGuest(section){
  setChange('repacd','MAPConfig',option,guestOverride(original,settings,w.ssid),`Mesh copy · ${i?'5':'2.4'} GHz extra SSID`);
  const row=draft.changes.get(`repacd/MAPConfig/${option}`);if(row)row.secret=true;
 }
-$('#page-actions').addEventListener('input',event=>{if(event.target.id==='client-search'){state.search=event.target.value;const t=$('#client-table');if(t)t.innerHTML=clientTable();const w=$('#wired-table');if(w)w.innerHTML=wiredTable();if(state.page==='clients'&&['connections','wake'].includes(state.tabs.clients))render();}});
+$('#page-actions').addEventListener('input',event=>{if(event.target.id==='client-search'){state.search=event.target.value;const reset=()=>{for(const k in tableSeq)delete tableSeq[k];};const t=$('#client-table');if(t){reset();t.innerHTML=clientTable();}const w=$('#wired-table');if(w){reset();w.innerHTML=wiredTable();}if(state.page==='clients'&&['connections','wake'].includes(state.tabs.clients))render();}});
 $('#page').addEventListener('input',event=>{
  const el=event.target;
  if(!el.dataset.config||el.tagName==='SELECT'||el.type==='checkbox')return;
@@ -612,6 +647,7 @@ function render(){
  if(!state.authenticated)return;
  const b=state.data.board;if(b){$('#device-name').textContent=b.hostname||'AX3000C';$('#device-address').textContent=`${address()} · ${firmware()}`;}
  const view={overview,wifi,clients:clientsView,network,firewall,diagnostics,system};
+ for(const k in tableSeq)delete tableSeq[k];
  try{$('#page').innerHTML=(['wifi','network','firewall','system','diagnostics'].includes(state.page)?lastAppliedBar():'')+view[state.page]();}catch(error){$('#page').innerHTML=banner(`This view could not load: ${h(error.message)}`,true);console.error(error);}
  const errors=Object.entries(state.errors);if(errors.length)$('#page').insertAdjacentHTML('afterbegin',banner(`Some data is unavailable: ${errors.map(([k,v])=>`${h(k)} (${h(v)})`).join(' · ')}`,true));
  updateDraftBar();updatePending();
@@ -977,6 +1013,20 @@ function prepareGuestRows(){
 }
 
 const slowActions=new Set(['wake','ts-check','ts-install','ts-run','ts-login','ts-logout','ts-share','ts-autostart','upgrade','restore','speedtest','support-bundle','capture-download','scan','rename','block']);
+document.addEventListener('click',event=>{
+ const b=event.target.closest('.th-sort');if(!b)return;
+ const key=b.dataset.sortKey,col=Number(b.dataset.col),cur=sorts[key];
+ if(!cur||cur.col!==col)sorts[key]={col,dir:1};else if(cur.dir===1)sorts[key]={col,dir:-1};else delete sorts[key];
+ localStorage.setItem('orbit_sorts',JSON.stringify(sorts));render();
+ document.querySelector(`.th-sort[data-sort-key="${CSS.escape(key)}"][data-col="${col}"]`)?.focus();
+});
+$('#page').addEventListener('input',event=>{
+ const el=event.target;if(!el.classList?.contains('table-search'))return;
+ const key=el.dataset.filterKey,f=el.value.trim().toLowerCase();filters[key]=el.value.trim();
+ const t=document.querySelector(`table[data-table-key="${CSS.escape(key)}"]`);if(!t)return;
+ let n=0,total=0;for(const tr of t.tBodies[0].rows){if(tr.cells.length===1&&tr.cells[0].colSpan>1)continue;total++;const ok=!f||tr.textContent.toLowerCase().includes(f);tr.hidden=!ok;if(ok)n++;}
+ const c=document.querySelector(`[data-count-key="${CSS.escape(key)}"]`);if(c)c.textContent=f?`${n} of ${total}`:'';
+});
 document.addEventListener('click',async event=>{
  const el=event.target.closest('[data-action]');if(!el)return;const action=el.dataset.action;
  if(slowActions.has(action)){if(el.dataset.busy)return;el.dataset.busy='1';}
