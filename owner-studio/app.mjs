@@ -177,7 +177,7 @@ function syncGuest(section){
  setChange('repacd','MAPConfig',option,guestOverride(original,settings,w.ssid),`Mesh copy · ${i?'5':'2.4'} GHz extra SSID`);
  const row=draft.changes.get(`repacd/MAPConfig/${option}`);if(row)row.secret=true;
 }
-$('#page-actions').addEventListener('input',event=>{if(event.target.id==='client-search'){state.search=event.target.value;const t=$('#client-table');if(t)t.innerHTML=clientTable();const w=$('#wired-table');if(w)w.innerHTML=wiredTable();if(state.page==='clients'&&state.tabs.clients==='connections')render();}});
+$('#page-actions').addEventListener('input',event=>{if(event.target.id==='client-search'){state.search=event.target.value;const t=$('#client-table');if(t)t.innerHTML=clientTable();const w=$('#wired-table');if(w)w.innerHTML=wiredTable();if(state.page==='clients'&&['connections','wake'].includes(state.tabs.clients))render();}});
 $('#page').addEventListener('input',event=>{
  const el=event.target;
  if(!el.dataset.config||el.tagName==='SELECT'||el.type==='checkbox')return;
@@ -685,7 +685,7 @@ function recordedPanel(){
 function pageFormDirty(){
  return $$('#page input[type=file]').some(f=>f.files?.length)||$$('#page form').some(form=>[...form.elements].some(e=>e.type==='checkbox'||e.type==='radio'?e.checked!==e.defaultChecked:e.tagName==='SELECT'?[...e.options].some(o=>o.selected!==o.defaultSelected):'defaultValue' in e&&e.type!=='submit'&&e.type!=='button'&&e.value!==e.defaultValue));
 }
-function liveView(){return state.page==='overview'||state.page==='clients'&&!['blocked','connections','wake'].includes(state.tabs.clients)||state.page==='diagnostics'&&(state.tabs.diagnostics||'health')==='health';}
+function liveView(){return state.page==='overview'||state.page==='clients'&&!['blocked','connections'].includes(state.tabs.clients)||state.page==='diagnostics'&&(state.tabs.diagnostics||'health')==='health';}
 async function refreshHistory(){
  try{state.data.temperatureHistory=await api('data_repo.device_info.temperature','getTemperatureHistory',{name:state.sensor,limit:60});if(state.page==='diagnostics')render();}catch(error){toast(error.message,true);}
 }
@@ -899,12 +899,36 @@ function remotePanel(){
  const share=panel('Home network access','Reach other devices at home from your tailnet',`${banner('Anyone you allow in your tailnet can open this access point’s admin pages. Sharing the home network also lets them reach your other devices. Limit access with Tailscale’s access controls.',true)}<div class="detail-list">${detail('Home network',h(t.lan||'—'))}${detail('Firewall forwarding',f.ready?badge('Allowed'):badge(f.partial?'Incomplete':'Not set up','neutral'))}${detail('Advertised to tailnet',shared?badge('Yes'):badge('No','neutral'))}</div><div class="modal-actions start">${f.ready?btn('Remove forwarding…','ts-fw-off','quiet compact','','x'):btn('Allow forwarding…','ts-fw-on','compact','','shield')}${t.daemon&&t.state==='Running'?(shared?btn('Stop sharing','ts-share','quiet compact','data-on="0"'):btn('Share home network','ts-share','compact',`data-on="1" ${f.ready?'':'disabled title="Allow forwarding first"'}`,'network')):''}</div><p class="mini-info">Forwarding is a reviewed firewall change with the 90-second rollback. After sharing, approve the route in the Tailscale admin console. Reaching this access point’s own pages needs neither step. Exit-node use is not offered: this firmware cannot translate IPv6.</p>`,'','','network');
  return main+share;
 }
-// Wake-on-LAN (Clients -> Wake).
+// Wake-on-LAN (Clients -> Wake). Every device the access point knows of:
+// connected Wi-Fi and wired clients, the neighbour (ARP) table, which keeps
+// sleeping computers for a while, and devices the owner has named.
+function wakeDevices(){
+ const own=new Set(['bridge','eth0','eth1'].map(k=>normMac(state.data[k]?.macaddr)).filter(Boolean)),gw=gatewayIP();
+ const map=new Map();
+ const add=(mac,src,ip,name)=>{
+  mac=normMac(mac);if(!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac)||mac==='00:00:00:00:00:00'||parseInt(mac.slice(0,2),16)%2||own.has(mac))return;
+  const d=map.get(mac)||{mac,ip:'',name:'',src:new Set()};
+  d.src.add(src);if(ip&&!d.ip)d.ip=ip;if(name&&!d.name)d.name=name;map.set(mac,d);
+ };
+ for(const c of clients())add(c.mac,'Wi-Fi',c.ip,c.named?c.name:c.name!=='Wireless device'?c.name:'');
+ for(const d of wiredDevices())if(!d.ip||d.ip!==gw)add(d.mac,'Wired',d.ip,d.hostname);
+ for(const n of list(state.data.neighbors?.entries))if(n.ipaddr!==gw&&!/^(fe80|ff)/i.test(n.ipaddr||''))add(n.macaddr,'Recently seen',n.ipaddr);
+ for(const mac of Object.keys(state.names||{}))add(mac,'Saved');
+ // Locally administered (randomised) MACs are usually phones using private addresses.
+ const priv=mac=>(parseInt(mac.slice(0,2),16)&2)===2;
+ const rank=d=>d.src.has('Saved')?0:priv(d.mac)?4:d.src.has('Wired')?1:d.src.has('Recently seen')&&!d.src.has('Wi-Fi')?2:3;
+ return [...map.values()].map(d=>({...d,name:state.names[d.mac]||d.name,private:priv(d.mac)})).sort((a,b)=>rank(a)-rank(b)||(a.name||'~').localeCompare(b.name||'~')||a.mac.localeCompare(b.mac));
+}
 function wakePanel(){
- const named=Object.entries(state.names||{}).sort((a,b)=>a[1].localeCompare(b[1]));
- const online=new Set([...clients().map(c=>normMac(c.mac)),...wiredDevices().map(d=>normMac(d.mac))]);
- const rows=named.map(([mac,name])=>[`<div class="client-name"><span class="client-icon">${icon('devices')}</span><div>${h(name)}<small class="mono">${h(mac)}</small></div></div>`,online.has(mac)?badge('Online'):badge('Not seen','neutral'),btn('Wake','wake','compact',`data-mac="${h(mac)}"`,'power')]);
- return panel('Wake on LAN','Send a magic packet to a sleeping computer',`<form id="wake-form" class="form-inline"><input name="mac" aria-label="MAC address" required placeholder="MAC address, e.g. 3c:7c:3f:12:34:56" maxlength="17" pattern="([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}"><button class="button primary" type="submit">${icon('power')}<span>Wake</span></button></form><div class="section-label">Named devices</div>${table(['Device','State',''],rows,'Name a device on the Wi-Fi or Wired tab to list it here.')}<p class="mini-info">The computer must have Wake-on-LAN turned on in its firmware and operating system, and is usually woken over Ethernet. Orbit sends the packet from the access point to UDP port 9.</p>`,'','','power');
+ const filter=state.search.toLowerCase();
+ const devices=wakeDevices().filter(d=>`${d.name} ${d.ip} ${d.mac}`.toLowerCase().includes(filter));
+ const rows=devices.map(d=>{
+  const online=d.src.has('Wi-Fi')||d.src.has('Wired');
+  const tags=[...d.src].filter(x=>x!=='Recently seen'||!online).map(x=>badge(x,x==='Saved'?'':'neutral')).join(' ')+(d.mac===selfMac()?` ${badge('This device')}`:'')+(d.private?` <span title="A randomised address, usually a phone or tablet. These cannot normally be woken.">${badge('Private MAC','neutral')}</span>`:'');
+  return [`<div class="client-name"><span class="client-icon">${icon(d.src.has('Wi-Fi')?'wifi':d.src.has('Wired')?'ethernet':'devices')}</span><div>${h(d.name||(d.ip?`Device at ${d.ip}`:'Unnamed device'))}<small class="mono">${h(d.mac)}${d.ip?` · ${h(d.ip)}`:''}</small></div></div>`,tags,
+   `<div class="rules-actions">${btn('Wake','wake','compact',`data-mac="${h(d.mac)}"`,'power')}${btn(state.names[d.mac]?'Rename':'Save','rename','quiet compact',`data-mac="${h(d.mac)}"`,'file')}</div>`];
+ });
+ return panel('Wake on LAN','Send a magic packet to a sleeping computer',`<div class="section-label">Devices this access point knows</div>${table(['Device','Seen as',''],rows,filter?'No device matches the search.':'No devices are known yet.')}<div class="section-label">Another device</div><form id="wake-form" class="form-inline"><input name="mac" aria-label="MAC address" required placeholder="MAC address, e.g. 3c:7c:3f:12:34:56" maxlength="17" pattern="([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}"><button class="button primary" type="submit">${icon('power')}<span>Wake</span></button></form><p class="mini-info">A sleeping computer drops off the Wi-Fi and wired lists, and later out of the recently-seen list. Press <strong>Save</strong> while it is still listed to keep it here. The computer must have Wake-on-LAN turned on in its firmware and operating system, and is usually woken over Ethernet. Orbit sends the packet from the access point to UDP port 9.</p>`,'','','power');
 }
 function addCreate(row){draft.set(row.config,row.section,row.option,row.oldValue,row.newValue,row.label);}
 // Stock values of the extra SSIDs on this firmware, restored when the
