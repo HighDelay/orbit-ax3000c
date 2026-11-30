@@ -158,10 +158,19 @@ local function action()
   local script=tools[input.tool]..M.quote(host)..' >/tmp/orbit-diagnostic.out 2>&1 & opid=$!; (sleep '..limit..'; kill "$opid" 2>/dev/null) </dev/null >/dev/null 2>&1 & tpid=$!; wait "$opid"; kill "$tpid" 2>/dev/null; true'
   M.exec('/bin/sh -c '..M.quote(script))
   return {output=M.read('/tmp/orbit-diagnostic.out',32768) or 'No diagnostic output'}
+ elseif a=='tailscale_status' then return M.ts_status(conn)
+ elseif a=='tailscale_check' then write_allowed();return M.ts_check()
+ elseif a=='tailscale_install' then write_allowed();return M.ts_install()
+ elseif a=='tailscale_run' then write_allowed();if type(input.on)~='boolean' then error('Invalid request') end;return M.ts_run(input.on)
+ elseif a=='tailscale_autostart' then write_allowed();if type(input.on)~='boolean' then error('Invalid request') end;return M.ts_autostart(input.on)
+ elseif a=='tailscale_login' then write_allowed();return M.ts_login(conn,input.share==true)
+ elseif a=='tailscale_logout' then write_allowed();return M.ts_logout()
+ elseif a=='tailscale_share' then write_allowed();if type(input.on)~='boolean' then error('Invalid request') end;return M.ts_share(conn,input.on)
+ elseif a=='wake' then write_allowed();return M.wake(input.mac)
  end
  error('Unknown owner operation')
 end
-local mutate=input.action~='status' and input.action~='schedule_list' and input.action~='capture_status' and input.action~='names_get'
+local mutate=input.action~='status' and input.action~='schedule_list' and input.action~='capture_status' and input.action~='names_get' and input.action~='tailscale_status'
 if mutate and not M.exec('mkdir /tmp/orbit-admin-lock 2>/dev/null') then
  -- uhttpd kills CGIs after 60 s; a lock older than that is left over.
  local made=tonumber(M.capture('date -r /tmp/orbit-admin-lock +%s 2>/dev/null',32):match('%d+') or '')

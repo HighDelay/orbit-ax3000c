@@ -48,6 +48,7 @@
 !owner-studio/index.html
 !owner-studio/scheduled.lua
 !owner-studio/ssh-expire.sh
+!owner-studio/tailscale.sh
 !owner-studio/style.css
 !owner-studio/transaction.mjs
 !owner-studio/icons.mjs

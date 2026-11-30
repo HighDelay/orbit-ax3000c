@@ -9,14 +9,19 @@ Orbit is a self-hosted owner dashboard for the FPT AP-AX3000C v1 (Qualcomm IPQ50
 | Page | What it does |
 | --- | --- |
 | Overview | Live port traffic, CPU temperature and load, memory, uptime, radios with channel airtime, temperatures and the strongest clients |
-| Clients | Wi-Fi and wired devices with signal, link rates and traffic; active connections per device; device nicknames; block or unblock devices |
+| Clients | Wake-on-LAN for sleeping computers; Wi-Fi and wired devices with signal, link rates and traffic; active connections per device; device nicknames; block or unblock devices |
 | Diagnostics | Chip temperatures and history, port counters, traffic history for up to 30 days from the firmware's own (normally unused) recorder, speed test (manual and scheduled), private packet capture, restart and power-loss summary, link events, logs, ping/traceroute (IPv4/IPv6), DNS lookup, redacted support bundle |
 | Wi-Fi & mesh | SSIDs and passwords, security mode (WPA2, WPA2/WPA3, WPA3, open), one network for both bands or separate 2.4/5 GHz names, channels, width, transmit power, beacon/DTIM, OFDMA, MU-MIMO, U-APSD, A-MSDU, TWT, DFS, roaming and steering, guest network, Qualcomm mesh settings, per-channel load from the firmware's background scan, nearby-network scan with a channel suggestion |
 | Network & DNS | Management address, resolver, bridge options, Ethernet ports with loop/CRC status, static routes, router-mode features (see below) |
 | Firewall | Existing rules and your own rules; system and ISP rules are protected |
-| Administration | Device details, timed root SSH, admin/root passwords, backup/restore, manual firmware install, factory reset, ISP service switches, services, schedules and the stock reboot/Wi-Fi timers |
+| Administration | Tailscale remote access (see below), device details, timed root SSH, admin/root passwords, backup/restore, manual firmware install, factory reset, ISP service switches, services, schedules and the stock reboot/Wi-Fi timers |
 
 **Router-mode features (untested).** Port forwarding, DMZ, UPnP, protocol helpers (ALG), parental control, website filtering, DHCP reservations and Dynamic DNS have editors under **Network & DNS → Router features**. They stay locked while the access point runs in bridge mode (the usual setup behind another router) and unlock when the stock dashboard switches it to router mode (PPPoE, DHCP or static WAN). They use the same firmware calls as the stock pages, checked against the firmware's own code, but have not been tested on a unit running in router mode. Most save immediately, without the rollback below.
+
+**Tailscale.** Administration → Remote access downloads the official Tailscale build for this access point from pkgs.tailscale.com. It checks the archive against the published checksum and runs Tailscale from memory, because the settings flash is too small. Once you sign in, the access point's pages are reachable from your tailnet. Optionally, the home network can be shared through a reviewed firewall change, after which you approve the route in the Tailscale admin console.
+- **Memory:** it needs about 70 MB of RAM.
+- **Restarts:** after a restart it downloads the installed version again (about 37 MB), only if **Start at boot** is on.
+- **Exit node:** not available, because the firmware cannot translate IPv6.
 
 Settings collect in a draft that you review before applying. Applying uses the router's own 90-second rollback: if a change cuts you off and you cannot press **Keep changes**, the router restores the previous settings by itself.
 

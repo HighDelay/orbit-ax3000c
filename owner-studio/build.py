@@ -16,7 +16,7 @@ for name in ['index.html','style.css','app.mjs','core.mjs','transaction.mjs','ic
     body=(SOURCE/name).read_text(encoding='utf-8').replace('.mjs','.js').encode()
     (BUILD/deployed).write_bytes(body)
     files['studio/web/'+deployed]=body
-for name in ['admin.lua','admin-lib.lua','ssh-expire.sh','expiry.lua','scheduled.lua','acl.json']:
+for name in ['admin.lua','admin-lib.lua','ssh-expire.sh','expiry.lua','scheduled.lua','acl.json','tailscale.sh']:
     files['studio/'+name]=(SOURCE/name).read_bytes()
 boot=(ROOT/'permanent/boot.sh').read_text(encoding='utf-8')
 boot=boot.replace("cat /proc/sys/kernel/random/boot_id",'''# Orbit assets are persisted in /etc; the vendor /www overlay is volatile.
@@ -28,6 +28,12 @@ if [ -f "$OWNER_ROOT/studio/web/index.html" ]; then
     install_file studio/admin.lua /www/cgi-bin/orbit-admin 755
     install_file studio/acl.json /usr/share/rpcd/acl.d/orbit-owner.json 644
     /usr/bin/lua "$OWNER_ROOT/studio/scheduled.lua" --sync || logger -t owner-control 'Orbit schedule sync failed'
+fi
+
+# Tailscale runs from RAM; start it in the background when the owner chose
+# "Start at boot". The runner downloads the pinned, checksum-verified version.
+if [ -f "$OWNER_ROOT/tailscale/autostart" ] && [ -f "$OWNER_ROOT/studio/tailscale.sh" ]; then
+    /bin/sh "$OWNER_ROOT/studio/tailscale.sh" boot </dev/null >/dev/null 2>&1 &
 fi
 
 # rpcd writes a rollback-protected apply to flash and keeps the undo copy in
@@ -61,6 +67,7 @@ set -e
 [ -f /etc/orbit-dashboard-before.tar.gz ] || { echo 'Dashboard backup missing'; exit 1; }
 [ ! -f /tmp/orbit-maintenance.json ] || { echo 'Close timed SSH before restoring the dashboard'; exit 1; }
 trap '/etc/init.d/cron start' EXIT
+[ ! -f /etc/owner-control/studio/tailscale.sh ] || sh /etc/owner-control/studio/tailscale.sh stop || true
 # Keep the current log reader: the pre-Orbit copy shows rpcd passwords.
 cp /etc/owner-control/owner-log-reader.cgi /tmp/orbit-log-reader.keep
 /etc/init.d/cron stop

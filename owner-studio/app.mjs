@@ -191,6 +191,7 @@ $('#page').addEventListener('change',event=>{
   updateDraftBar();render();
  }
  if(el.id==='separate-ssid'){toggleSeparate(el.checked);return;}
+ if(el.id==='ts-autostart'){backend('tailscale_autostart',{on:el.checked}).then(()=>{toast(el.checked?'Tailscale will start at boot.':'Tailscale will not start at boot.');loadTailscale();}).catch(error=>{toast(error.message,true);loadTailscale();});return;}
  if(el.id==='traffic-port'){state.port=el.value;render();}
  if(el.id==='rec-dev'||el.id==='rec-res'){state.rec[el.id==='rec-dev'?'dev':'res']=el.id==='rec-res'?Number(el.value):el.value;state.rec.error='';render();}
  if(el.id==='history-sensor'){state.sensor=el.value;refreshHistory();}
@@ -400,8 +401,8 @@ function connectionsPanel(){
  return panel('Active connections','Flows the access point is tracking, grouped by the local device',state.connLoading&&!total?'<div class="loading-state"><span class="spinner"></span>Reading the connection table…</div>':table(['Device','Connections','Traffic','Top destinations'],rows,'No connections are being tracked.')+`<p class="mini-info panel-note">Traffic is counted per connection since it started; hardware offload can delay these counters. Destinations are addresses, not names.</p>`,head,'full','activity');
 }
 function clientsView(){
- const t=pageTabs('clients',[['wifi','Wi-Fi','wifi',clients().length],['wired','Wired','ethernet',wiredDevices().length],['blocked','Blocked','lock',blockedMacs().length],['connections','Connections','activity']]);
- return t.bar+(t.cur==='connections'?connectionsPanel():t.cur==='blocked'?blockedPanel():t.cur==='wifi'?panel('Wireless clients','Link rate is the negotiated PHY rate, not application throughput. RX/TX are from the access point’s side.',`<div id="client-table">${clientTable()}</div>`,'','full','wifi'):panel('Wired devices','Seen behind the Ethernet ports by the mesh topology service',`<div id="wired-table">${wiredTable()}</div>`,'','full','ethernet'))+banner('Names and addresses come from the access point’s neighbor, lease and topology tables. Your upstream router may know more.');
+ const t=pageTabs('clients',[['wifi','Wi-Fi','wifi',clients().length],['wired','Wired','ethernet',wiredDevices().length],['blocked','Blocked','lock',blockedMacs().length],['connections','Connections','activity'],['wake','Wake','power']]);
+ return t.bar+(t.cur==='wake'?wakePanel():t.cur==='connections'?connectionsPanel():t.cur==='blocked'?blockedPanel():t.cur==='wifi'?panel('Wireless clients','Link rate is the negotiated PHY rate, not application throughput. RX/TX are from the access point’s side.',`<div id="client-table">${clientTable()}</div>`,'','full','wifi'):panel('Wired devices','Seen behind the Ethernet ports by the mesh topology service',`<div id="wired-table">${wiredTable()}</div>`,'','full','ethernet'))+banner('Names and addresses come from the access point’s neighbor, lease and topology tables. Your upstream router may know more.');
 }
 function wifi(){
  const tabs=[['primary','Networks','wifi'],['radios','Radios','sliders'],['guest','Guest & extra SSIDs','layers'],['mesh','Mesh','mesh'],['nearby','Nearby networks','radar']];
@@ -471,8 +472,8 @@ function ispPanel(){
 function system(){
  const sys=entries('system').find(([,s])=>s['.type']==='system')?.[0],startup=list(state.data.startup?.initscripts),maint=state.data.maintenance||{},b=state.data.board||{},info=state.data.info||{},disk=state.data.disk?.root;
  const device=panel('Device','Hardware and software of this access point',`<div class="detail-list">${detail('Model',h(b.model_name||'AP-AX3000C'))}${detail('Hostname',h(b.hostname||'—'))}${detail('Firmware',h(firmware()))}${detail('Kernel',h(b.kernel||'—'))}${detail('Platform',h(String(b.model||'—').replace(/^Qualcomm Technologies, Inc\.\s*/,'Qualcomm ')))}${detail('Serial number',`<span class="mono">${h(b.serial_number||'—')}</span>`)}${detail('Base MAC',`<span class="mono">${h(b.wan_mac||'—')}</span>`)}${detail('Load average',list(info.load).map(x=>(x/65536).toFixed(2)).join(' · ')||'—')}${detail('RAM storage free',disk?`${bytes(disk.free)} of ${bytes(disk.total)}`:'—')}</div>`,'','','chip');
- const t=pageTabs('system',[['device','Device','chip'],['maintenance','Maintenance','key'],['security','Passwords','lock'],['firmware','Firmware & backup','download'],['isp','ISP access','shieldCheck'],['services','Services','server'],['schedules','Schedules','calendar',state.schedules.length]]);
- return t.bar+(t.cur==='device'?(`<div class="two-col">${device}${panel('Identity & time','Hostname and time synchronization',`<div class="form-grid">${sys?field('system',sys,'hostname','Device hostname'):''}${sys?field('system',sys,'zonename','Timezone name',{hint:'Display name, e.g. Asia/Ho Chi Minh.'}):''}${sys?field('system',sys,'timezone','POSIX timezone',{hint:'ICT-7 for Vietnam. Schedules use this timezone.'}):''}${field('system','ntp','server','Time servers',{type:'list',wide:true})}</div>${toggle('system','ntp','enabled','Automatic time synchronization','Use the configured NTP servers.',{fallback:'1'})}`,'','','clock')}</div>`):t.cur==='maintenance'?(panel('Maintenance','Temporary access closes automatically',actionCard('Root SSH',maint.active?`Open to <strong>${h(maint.address)}</strong> only. Closes in ${clock(Math.max(0,Math.ceil((maint.deadline-Date.now())/1000)))}.`:'Opens TCP 22 to this browser’s IPv4 address for 80 seconds. Other sources and IPv6 stay blocked, and saved SSH settings return automatically.',maint.active?btn('Close SSH','ssh-close','danger','','x'):btn('Open SSH','ssh-open','primary','','terminal'),'terminal')+actionCard('Restart','Disconnects Wi-Fi and Ethernet clients while the device restarts.',btn('Restart…','reboot','danger','','power'),'power')+`<p class="mini-info">SSH username <span class="mono">root</span>, with your root password.</p>`,'','','key')):t.cur==='security'?securityPanels():t.cur==='firmware'?firmwarePanels():t.cur==='isp'?ispPanel():t.cur==='services'?(panel('Services','Runtime controls for DNS, time, logging and mesh',table(['Service','Runtime','Startup','Controls'],startup.filter(x=>controllableServices.has(x.name)||x.name==='dropbear').map(s=>[`<span class="mono">${h(s.name)}</span>`,badge(serviceRunning(s.name)?'Running':'Stopped',serviceRunning(s.name)?'blue':'neutral'),badge(s.enabled?'Enabled':'Disabled',s.enabled?'blue':'neutral'),protectedServices.has(s.name)?`<span class="muted">${icon('lock')} ${s.name==='dropbear'?'Use timed SSH':'ISP switches above'}</span>`:`<div class="rules-actions">${['start','stop','restart'].map(a=>btn(a[0].toUpperCase()+a.slice(1),'service','quiet compact',`data-service="${h(s.name)}" data-method="${a}"`)).join('')}</div>`])),'','full','server')):(panel('Scheduled actions','Saved schedules run on the access point even when this browser is closed',table(['Action','Local time','Days','State',''],state.schedules.map(s=>[h(scheduleActions[s.action]||s.action),`${String(s.hour).padStart(2,'0')}:${String(s.minute).padStart(2,'0')}`,h(s.days.length===7?'Every day':s.days.map(d=>['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d]).join(', ')),badge(s.enabled?'Enabled':'Disabled',s.enabled?'':'neutral'),btn('Remove','schedule-delete','danger compact',`data-id="${h(s.id)}"`,'trash')]),'No schedules yet.')+`<div class="panel-body"><div class="section-label">New schedule</div><form id="schedule-form"><div class="form-grid three"><label class="field">Action<select name="action">${Object.entries(scheduleActions).map(([id,title])=>`<option value="${id}">${title}</option>`).join('')}</select></label><label class="field">Router local time<input type="time" name="time" value="04:00" required></label><label class="field">Days<select name="days"><option value="0,1,2,3,4,5,6">Every day</option><option value="1,2,3,4,5">Weekdays</option><option value="0,6">Weekends</option>${['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((d,i)=>`<option value="${i}">${d}</option>`).join('')}</select></label></div><p class="mini-info">Router time: ${h(routerClock())}. Radio schedules act at runtime; saved radio settings return on restart. Turning off 5 GHz can disconnect a wireless mesh uplink, so add a matching “on” schedule first.</p><div class="modal-actions"><button class="button primary" type="submit">${icon('calendar')}<span>Review schedule</span></button></div></form></div>`,'','full','calendar'))+stockTimers());
+ const t=pageTabs('system',[['device','Device','chip'],['maintenance','Maintenance','key'],['security','Passwords','lock'],['firmware','Firmware & backup','download'],['isp','ISP access','shieldCheck'],['remote','Remote access','globe'],['services','Services','server'],['schedules','Schedules','calendar',state.schedules.length]]);
+ return t.bar+(t.cur==='device'?(`<div class="two-col">${device}${panel('Identity & time','Hostname and time synchronization',`<div class="form-grid">${sys?field('system',sys,'hostname','Device hostname'):''}${sys?field('system',sys,'zonename','Timezone name',{hint:'Display name, e.g. Asia/Ho Chi Minh.'}):''}${sys?field('system',sys,'timezone','POSIX timezone',{hint:'ICT-7 for Vietnam. Schedules use this timezone.'}):''}${field('system','ntp','server','Time servers',{type:'list',wide:true})}</div>${toggle('system','ntp','enabled','Automatic time synchronization','Use the configured NTP servers.',{fallback:'1'})}`,'','','clock')}</div>`):t.cur==='maintenance'?(panel('Maintenance','Temporary access closes automatically',actionCard('Root SSH',maint.active?`Open to <strong>${h(maint.address)}</strong> only. Closes in ${clock(Math.max(0,Math.ceil((maint.deadline-Date.now())/1000)))}.`:'Opens TCP 22 to this browser’s IPv4 address for 80 seconds. Other sources and IPv6 stay blocked, and saved SSH settings return automatically.',maint.active?btn('Close SSH','ssh-close','danger','','x'):btn('Open SSH','ssh-open','primary','','terminal'),'terminal')+actionCard('Restart','Disconnects Wi-Fi and Ethernet clients while the device restarts.',btn('Restart…','reboot','danger','','power'),'power')+`<p class="mini-info">SSH username <span class="mono">root</span>, with your root password.</p>`,'','','key')):t.cur==='security'?securityPanels():t.cur==='firmware'?firmwarePanels():t.cur==='isp'?ispPanel():t.cur==='remote'?remotePanel():t.cur==='services'?(panel('Services','Runtime controls for DNS, time, logging and mesh',table(['Service','Runtime','Startup','Controls'],startup.filter(x=>controllableServices.has(x.name)||x.name==='dropbear').map(s=>[`<span class="mono">${h(s.name)}</span>`,badge(serviceRunning(s.name)?'Running':'Stopped',serviceRunning(s.name)?'blue':'neutral'),badge(s.enabled?'Enabled':'Disabled',s.enabled?'blue':'neutral'),protectedServices.has(s.name)?`<span class="muted">${icon('lock')} ${s.name==='dropbear'?'Use timed SSH':'ISP switches above'}</span>`:`<div class="rules-actions">${['start','stop','restart'].map(a=>btn(a[0].toUpperCase()+a.slice(1),'service','quiet compact',`data-service="${h(s.name)}" data-method="${a}"`)).join('')}</div>`])),'','full','server')):(panel('Scheduled actions','Saved schedules run on the access point even when this browser is closed',table(['Action','Local time','Days','State',''],state.schedules.map(s=>[h(scheduleActions[s.action]||s.action),`${String(s.hour).padStart(2,'0')}:${String(s.minute).padStart(2,'0')}`,h(s.days.length===7?'Every day':s.days.map(d=>['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][d]).join(', ')),badge(s.enabled?'Enabled':'Disabled',s.enabled?'':'neutral'),btn('Remove','schedule-delete','danger compact',`data-id="${h(s.id)}"`,'trash')]),'No schedules yet.')+`<div class="panel-body"><div class="section-label">New schedule</div><form id="schedule-form"><div class="form-grid three"><label class="field">Action<select name="action">${Object.entries(scheduleActions).map(([id,title])=>`<option value="${id}">${title}</option>`).join('')}</select></label><label class="field">Router local time<input type="time" name="time" value="04:00" required></label><label class="field">Days<select name="days"><option value="0,1,2,3,4,5,6">Every day</option><option value="1,2,3,4,5">Weekdays</option><option value="0,6">Weekends</option>${['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((d,i)=>`<option value="${i}">${d}</option>`).join('')}</select></label></div><p class="mini-info">Router time: ${h(routerClock())}. Radio schedules act at runtime; saved radio settings return on restart. Turning off 5 GHz can disconnect a wireless mesh uplink, so add a matching “on” schedule first.</p><div class="modal-actions"><button class="button primary" type="submit">${icon('calendar')}<span>Review schedule</span></button></div></form></div>`,'','full','calendar'))+stockTimers());
 }
 
 // ---- Stock-parity features -------------------------------------------------
@@ -684,7 +685,7 @@ function recordedPanel(){
 function pageFormDirty(){
  return $$('#page input[type=file]').some(f=>f.files?.length)||$$('#page form').some(form=>[...form.elements].some(e=>e.type==='checkbox'||e.type==='radio'?e.checked!==e.defaultChecked:e.tagName==='SELECT'?[...e.options].some(o=>o.selected!==o.defaultSelected):'defaultValue' in e&&e.type!=='submit'&&e.type!=='button'&&e.value!==e.defaultValue));
 }
-function liveView(){return state.page==='overview'||state.page==='clients'&&!['blocked','connections'].includes(state.tabs.clients)||state.page==='diagnostics'&&(state.tabs.diagnostics||'health')==='health';}
+function liveView(){return state.page==='overview'||state.page==='clients'&&!['blocked','connections','wake'].includes(state.tabs.clients)||state.page==='diagnostics'&&(state.tabs.diagnostics||'health')==='health';}
 async function refreshHistory(){
  try{state.data.temperatureHistory=await api('data_repo.device_info.temperature','getTemperatureHistory',{name:state.sensor,limit:60});if(state.page==='diagnostics')render();}catch(error){toast(error.message,true);}
 }
@@ -841,6 +842,70 @@ async function copyText(text){
  const area=document.createElement('textarea');area.value=text;area.setAttribute('readonly','');area.style.cssText='position:fixed;opacity:0;top:0;left:0';document.body.append(area);area.select();
  const ok=document.execCommand('copy');area.remove();if(!ok)throw new Error('Copy is blocked by this browser. Use Show and copy it manually.');
 }
+// Tailscale (Administration -> Remote access). The runner keeps the binary in
+// RAM and downloads the pinned, checksum-verified release after a restart.
+const TS_CGNAT='100.64.0.0/10';
+// cjson sends empty lists as {}; only real arrays count.
+const arr=v=>Array.isArray(v)?v:[];
+async function loadTailscale(){
+ if(state.tsLoading)return;state.tsLoading=true;
+ try{state.data.tsStatus=await backend('tailscale_status',{},20000);state.tsError='';}
+ catch(error){state.tsError=error.message;}
+ finally{state.tsTime=Date.now();state.tsLoading=false;if(state.page==='system'&&state.tabs.system==='remote')render();}
+}
+function tsFirewall(){
+ const fw=state.config.firewall||{},zone=fw.orbit_ts,fwd=fw.orbit_ts_lan;
+ const lanZone=entries('firewall').find(([,r])=>r['.type']==='zone'&&list(r.network).includes('lan'));
+ const masq=lanZone&&lanZone[1].masq==='1'&&(!list(lanZone[1].masq_src).length||list(lanZone[1].masq_src).includes(TS_CGNAT));
+ return {ready:!!(zone&&fwd&&masq),partial:!!(zone||fwd),lanZone};
+}
+function stageTsFirewall(on){
+ if(state.pending)throw new Error('Finish the confirmation window first.');
+ const f=tsFirewall();if(!f.lanZone)throw new Error('The LAN firewall zone was not found.');
+ const [zoneId,zone]=f.lanZone,src=list(zone.masq_src);
+ if(on){
+  if(!cfg('firewall','orbit_ts')['.type'])draft.set('firewall','orbit_ts','.create',undefined,{type:'zone',values:{name:'tailscale',device:['tailscale0'],input:'ACCEPT',output:'ACCEPT',forward:'REJECT'}},'Tailscale zone (tailscale0)');
+  if(!cfg('firewall','orbit_ts_lan')['.type'])draft.set('firewall','orbit_ts_lan','.create',undefined,{type:'forwarding',values:{src:'tailscale',dest:zone.name}},'Forward tailnet traffic to the home network');
+  if(zone.masq!=='1'){setChange('firewall',zoneId,'masq','1','Translate tailnet addresses on the LAN');setChange('firewall',zoneId,'masq_src',[TS_CGNAT],'Limit translation to tailnet addresses');}
+  else if(src.length&&!src.includes(TS_CGNAT))setChange('firewall',zoneId,'masq_src',[...src,TS_CGNAT],'Include tailnet addresses in LAN translation');
+ }else{
+  for(const id of ['orbit_ts_lan','orbit_ts'])if(cfg('firewall',id)['.type'])draft.set('firewall',id,'.delete',meaningful(cfg('firewall',id)),undefined,`Remove ${id}`);
+  if(src.includes(TS_CGNAT)){const rest=src.filter(x=>x!==TS_CGNAT);
+   if(rest.length)setChange('firewall',zoneId,'masq_src',rest,'LAN translation without tailnet addresses');
+   else{setChange('firewall',zoneId,'masq_src',undefined,'Remove tailnet-only translation list');setChange('firewall',zoneId,'masq',undefined,'Remove LAN translation added for Tailscale');}}
+ }
+ updateDraftBar();render();$('#review-button').click();
+}
+function remotePanel(){
+ const t=state.data.tsStatus,busyNow=t&&(/^downloading/.test(t.progress||'')||t.wanted&&!t.daemon||t.state==='NeedsLogin'||t.state==='Starting');
+ if(!state.tsLoading&&(!t&&!state.tsError||Date.now()-(state.tsTime||0)>(busyNow?3000:15000)))setTimeout(loadTailscale,0);
+ if(!t)return panel('Tailscale','Private remote access through your tailnet',state.tsError?`<div class="empty-state">${icon('alert')}<span>${h(state.tsError)}</span></div>`:'<div class="loading-state"><span class="spinner"></span>Reading Tailscale status…</div>','','','globe');
+ const downloading=/^downloading/.test(t.progress||''),failed=t.progress==='failed',latest=t.latest;
+ const [label,kind]=!t.pinned?['Not installed','neutral']:downloading?['Downloading…','warn']:failed&&!t.daemon?['Download failed','danger']:!t.daemon?(t.wanted?['Starting…','warn']:['Stopped','neutral']):t.state==='Running'?['Connected','']:t.state==='NeedsLogin'?['Sign-in needed','warn']:[t.state||'Starting…','warn'];
+ const self=t.self||{},ip=arr(self.ips).find(x=>x.includes('.'));
+ const canUpdate=latest&&(!t.pinned||latest.version!==t.pinned);
+ const actions=[
+  btn('Check for updates','ts-check','quiet compact','','refresh'),
+  canUpdate?btn(t.pinned?`Update to ${h(latest.version)}`:`Install ${h(latest.version)}`,'ts-install','compact',downloading?'disabled':'','download'):'',
+  t.pinned?(t.wanted?btn('Stop','ts-run','danger compact','data-on="0"','x'):btn('Start','ts-run','primary compact','data-on="1"','power')):'',
+  t.daemon&&t.state==='NeedsLogin'?btn('Sign in…','ts-login','primary compact','','external'):'',
+  t.daemon&&t.state==='Running'?btn('Sign out','ts-logout','quiet compact','','logout'):''
+ ].join('');
+ const details=`<div class="detail-list">${detail('Status',badge(label,kind))}${t.state==='Running'?detail('Tailnet address',`<span class="mono">${h(ip||'—')}</span>`)+detail('Name',h(self.dns?self.dns.replace(/\.$/,''):self.name||'—'))+detail('Other devices',h(t.peers??0)):''}${detail('Installed version',h(t.pinned||'—'))}${t.binary&&t.binary!==t.pinned?detail('Running version',h(t.binary)):''}${detail('Latest release',latest?`${h(latest.version)} <small class="muted">checked ${h(new Date(latest.checked*1000).toLocaleString())}</small>`:'Not checked')}</div>`;
+ const health=arr(t.health).length?`<div class="advice">${icon('info')}<span>${arr(t.health).slice(0,3).map(h).join('<br>')}</span></div>`:'';
+ const boot=t.pinned?`<div class="field-row"><div><h4>Start at boot</h4><p>Downloads the installed version again after every restart (about 37 MB) and reconnects.</p></div><label class="toggle"><input type="checkbox" id="ts-autostart" aria-label="Start Tailscale at boot" ${t.autostart?'checked':''}><span class="toggle-track"></span></label></div>`:'';
+ const main=panel('Tailscale','Private remote access through your tailnet',`${details}${health}<div class="modal-actions start">${actions}</div>${boot}<p class="mini-info">Tailscale runs from memory (about 70 MB for its two programs, plus working memory), so it never fills the small settings flash. Each download is checked against the checksum Tailscale publishes, and a restart downloads only the version you installed.</p>`,'','','globe');
+ const f=tsFirewall(),shared=arr(t.routes).includes(t.lan);
+ const share=panel('Home network access','Reach other devices at home from your tailnet',`${banner('Anyone you allow in your tailnet can open this access point’s admin pages. Sharing the home network also lets them reach your other devices. Limit access with Tailscale’s access controls.',true)}<div class="detail-list">${detail('Home network',h(t.lan||'—'))}${detail('Firewall forwarding',f.ready?badge('Allowed'):badge(f.partial?'Incomplete':'Not set up','neutral'))}${detail('Advertised to tailnet',shared?badge('Yes'):badge('No','neutral'))}</div><div class="modal-actions start">${f.ready?btn('Remove forwarding…','ts-fw-off','quiet compact','','x'):btn('Allow forwarding…','ts-fw-on','compact','','shield')}${t.daemon&&t.state==='Running'?(shared?btn('Stop sharing','ts-share','quiet compact','data-on="0"'):btn('Share home network','ts-share','compact',`data-on="1" ${f.ready?'':'disabled title="Allow forwarding first"'}`,'network')):''}</div><p class="mini-info">Forwarding is a reviewed firewall change with the 90-second rollback. After sharing, approve the route in the Tailscale admin console. Reaching this access point’s own pages needs neither step. Exit-node use is not offered: this firmware cannot translate IPv6.</p>`,'','','network');
+ return main+share;
+}
+// Wake-on-LAN (Clients -> Wake).
+function wakePanel(){
+ const named=Object.entries(state.names||{}).sort((a,b)=>a[1].localeCompare(b[1]));
+ const online=new Set([...clients().map(c=>normMac(c.mac)),...wiredDevices().map(d=>normMac(d.mac))]);
+ const rows=named.map(([mac,name])=>[`<div class="client-name"><span class="client-icon">${icon('devices')}</span><div>${h(name)}<small class="mono">${h(mac)}</small></div></div>`,online.has(mac)?badge('Online'):badge('Not seen','neutral'),btn('Wake','wake','compact',`data-mac="${h(mac)}"`,'power')]);
+ return panel('Wake on LAN','Send a magic packet to a sleeping computer',`<form id="wake-form" class="form-inline"><input name="mac" aria-label="MAC address" required placeholder="MAC address, e.g. 3c:7c:3f:12:34:56" maxlength="17" pattern="([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}"><button class="button primary" type="submit">${icon('power')}<span>Wake</span></button></form><div class="section-label">Named devices</div>${table(['Device','State',''],rows,'Name a device on the Wi-Fi or Wired tab to list it here.')}<p class="mini-info">The computer must have Wake-on-LAN turned on in its firmware and operating system, and is usually woken over Ethernet. Orbit sends the packet from the access point to UDP port 9.</p>`,'','','power');
+}
 function addCreate(row){draft.set(row.config,row.section,row.option,row.oldValue,row.newValue,row.label);}
 // Stock values of the extra SSIDs on this firmware, restored when the
 // isolated guest network is removed.
@@ -887,7 +952,7 @@ function prepareGuestRows(){
  toast('Guest bridge and firewall policy added to the review draft. Set passwords and enable its SSIDs before applying.');render();
 }
 
-const slowActions=new Set(['upgrade','restore','speedtest','support-bundle','capture-download','scan','rename','block']);
+const slowActions=new Set(['wake','ts-check','ts-install','ts-run','ts-login','ts-logout','ts-share','ts-autostart','upgrade','restore','speedtest','support-bundle','capture-download','scan','rename','block']);
 document.addEventListener('click',async event=>{
  const el=event.target.closest('[data-action]');if(!el)return;const action=el.dataset.action;
  if(slowActions.has(action)){if(el.dataset.busy)return;el.dataset.busy='1';}
@@ -895,6 +960,14 @@ document.addEventListener('click',async event=>{
   if(action==='reconnect'&&state.pending?.reconnect){location.href=`${location.protocol}//${state.pending.reconnect}${location.port?':'+location.port:''}/owner/#recover=${encodeURIComponent(JSON.stringify(state.pending))}`;}
   else if(action==='wifi-tab'){state.wifiTab=el.dataset.tab;render();enter();}
   else if(action==='conn-refresh')await loadConnections();
+  else if(action==='wake'){const r=await backend('wake',{mac:el.dataset.mac},20000);toast(`Magic packet sent to ${r.mac}.`);}
+  else if(action==='ts-check'){const r=await backend('tailscale_check',{},40000);toast(`Latest Tailscale release: ${r.version}.`);await loadTailscale();}
+  else if(action==='ts-install'){await confirmAction('Download Tailscale?',`About 37 MB is downloaded from pkgs.tailscale.com, checked against its published checksum and unpacked into memory (about 70 MB). ${state.data.tsStatus?.daemon?'Tailscale restarts once the new version is verified.':''}`,async()=>{await backend('tailscale_install',{},20000);toast('Download started.');await loadTailscale();});}
+  else if(action==='ts-run'){const on=el.dataset.on==='1';await backend('tailscale_run',{on},30000);toast(on?'Tailscale is starting.':'Tailscale stopped.');await loadTailscale();}
+  else if(action==='ts-login'){const w=window.open('about:blank','_blank');try{const t=state.data.tsStatus||{},r=await backend('tailscale_login',{share:arr(t.routes).includes(t.lan)},40000);if(r.auth_url){if(w)w.location.href=r.auth_url;else location.href=r.auth_url;toast('Finish signing in on the Tailscale page.');}else{w?.close();toast('Tailscale is connected.');}}catch(error){w?.close();throw error;}await loadTailscale();}
+  else if(action==='ts-logout')await confirmAction('Sign out of Tailscale?','This access point leaves your tailnet until you sign in again. If you are connected through Tailscale right now, you will lose this page.',async()=>{await backend('tailscale_logout',{},20000);await loadTailscale();});
+  else if(action==='ts-share'){const on=el.dataset.on==='1';await backend('tailscale_share',{on},20000);toast(on?'Home network advertised. Approve the route in the Tailscale admin console.':'Home network no longer advertised.');await loadTailscale();}
+  else if(action==='ts-fw-on'||action==='ts-fw-off')stageTsFirewall(action==='ts-fw-on');
   else if(action==='rec-review')$('#review-button').click();
   else if(action==='rec-enable'||action==='rec-disable'){if(state.pending){toast('Finish the confirmation window first.',true);return;}stageRecording(action==='rec-enable');updateDraftBar();render();toast(action==='rec-enable'?'Recording staged. Review and apply to start.':'Stopping the recorder is staged. Review and apply.');}
   else if(action==='page-tab'){state.tabs[el.dataset.page]=el.dataset.tab;sessionStorage.setItem('orbit_tabs',JSON.stringify(state.tabs));render();enter();}
@@ -979,6 +1052,10 @@ $('#page').addEventListener('submit',async event=>{
    const temp=new Draft();for(const [k,v] of Object.entries(values))temp.set('firewall',id,k,undefined,v,k);
    const error=temp.list().find(x=>x.error);if(error)throw new Error(error.error);
    draft.set('firewall',id,'.create',undefined,{type:'rule',values},values.name);form.reset();updateDraftBar();toast('Rule added to your review draft.');
+  }else if(form.id==='wake-form'){
+   const mac=String(data.mac||'').trim().toLowerCase().replace(/-/g,':');
+   if(!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac))throw new Error('Enter a MAC address like 3c:7c:3f:12:34:56.');
+   const r=await backend('wake',{mac},20000);toast(`Magic packet sent to ${r.mac}.`);
   }else if(form.id==='diagnostic-form'){
    state.diagOutput='';$('#diagnostic-output').hidden=false;$('#diagnostic-output').textContent=data.tool.startsWith('traceroute')?'Tracing the route… this takes up to 25 seconds.':'Running bounded network check…';
    const result=await backend('diagnostic',{tool:data.tool,host:data.host},40000);state.diagOutput=result.output||'No output.';if($('#diagnostic-output'))$('#diagnostic-output').textContent=state.diagOutput;

@@ -77,6 +77,13 @@ try{
  if(recText.includes('built-in traffic recorder')){await page.locator('[data-action="rec-enable"]').click();const rec=await review();for(const k of ['interface / enable','eth0, eth1, ath0, ath1, br-lan','rrdtool / enable'])assert(rec.includes(k),k);await discard();}
  else assert(await page.locator('#rec-res').count()===1);
  pass('Recorded traffic uses the firmware recorder through a reviewed draft');
+ await nav('system');await ptab(page,'system:remote');await page.waitForTimeout(2500);
+ const remote=await page.locator('#page').innerText();assert(remote.includes('Tailscale'));assert(remote.includes('Home network access'));assert(remote.includes('Installed version'));
+ await page.locator('[data-action="ts-fw-on"]').click();await page.locator('#review-dialog').waitFor({state:'visible'});const tsfw=await page.locator('#review-content').innerText();for(const k of ['orbit_ts','tailscale0','orbit_ts_lan','100.64.0.0/10'])assert(tsfw.includes(k),k);await discard();
+ pass('Remote access shows Tailscale status and stages forwarding as a reviewed firewall draft');
+ await nav('clients');await ptab(page,'clients:wake');await page.locator('#wake-form input[name="mac"]').fill('not-a-mac');await page.locator('#wake-form button[type="submit"]').click();await page.waitForTimeout(400);
+ assert(await page.locator('.toast.error').filter({hasText:'MAC address'}).count()>0);
+ pass('Wake-on-LAN validates the MAC address before sending');
  await page.screenshot({path:out+'administration-dark.png',fullPage:true});
  await page.locator('#theme-button').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');await nav('overview');await page.screenshot({path:out+'overview-light.png',fullPage:true});pass('Light theme uses the pink accent');
  await page.reload();await page.locator('.stat-card').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');pass('Theme preference survives reload');

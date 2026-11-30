@@ -221,4 +221,149 @@ function M.sync_cron(schedules)
  assert(M.exec('crontab /tmp/orbit-crontab.new'),'Unable to update scheduler')
  os.remove('/tmp/orbit-crontab.new')
 end
+-- Tailscale: the runner script owns download, verification and the daemon.
+-- The backend talks to tailscaled's local API over its Unix socket with
+-- fixed paths only; the browser never chooses a URL, version or checksum.
+M.ts_root=M.root..'/tailscale'
+M.ts_ram='/tmp/orbit-tailscale'
+M.ts_script='/etc/owner-control/studio/tailscale.sh'
+-- This firmware's curl has no Unix-socket support, so control goes through
+-- Tailscale's own CLI (kept in RAM next to tailscaled) with fixed arguments.
+local TS_CLI='/tmp/orbit-tailscale/tailscale --socket=/var/run/tailscale/tailscaled.sock'
+local function ts_cli(args,limit)
+ return M.capture(TS_CLI..' '..args..' 2>/dev/null',limit or 524288)
+end
+local function ts_pinned()
+ local s=M.read(M.ts_root..'/pinned',512) or ''
+ return s:match('VERSION=(%d+%.%d+%.%d+)'),s:match('SHA256=(%x+)')
+end
+local function ts_pid(name)
+ local pid=(M.read(M.ts_ram..'/'..name..'.pid',32) or ''):match('^(%d+)')
+ return pid and M.exec('kill -0 '..pid..' 2>/dev/null')
+end
+local function lan_cidr(conn)
+ local st=M.call(conn,'network.interface.lan','status',{})
+ local a=(st['ipv4-address'] or {})[1];if not a then error('LAN IPv4 address unavailable') end
+ local n=0;for x in a.address:gmatch('%d+') do n=n*256+tonumber(x) end
+ local size=2^(32-a.mask);n=math.floor(n/size)*size
+ local o={};for i=4,1,-1 do o[i]=tostring(n%256);n=math.floor(n/256) end
+ return table.concat(o,'.')..'/'..a.mask
+end
+function M.ts_status(conn)
+ local version,sha=ts_pinned()
+ local r={pinned=version,binary=(M.read(M.ts_ram..'/binary-version',32) or ''):match('[%d%.]+'),
+  progress=(M.read(M.ts_ram..'/progress',64) or ''):match('^(%S+)'),wanted=M.exec('[ -f '..M.ts_ram..'/wanted ]'),
+  autostart=M.exec('[ -f '..M.ts_root..'/autostart ]'),daemon=ts_pid('tailscaled')==true,supervisor=ts_pid('supervisor')==true,
+  latest=M.decode(M.read(M.ts_ram..'/latest.json',1024)),log=M.read(M.ts_ram..'/log',4096)}
+ local ok,lan=pcall(lan_cidr,conn);if ok then r.lan=lan end
+ if r.daemon then
+  local st=M.decode(ts_cli('status --json'))
+  if st then
+   -- JSON null decodes to a cjson sentinel, not nil; keep only real values.
+   local tab=function(v) return type(v)=='table' and v or nil end
+   local str=function(v) return type(v)=='string' and v~='' and v or nil end
+   local self=tab(st.Self) or {};local peers=0;for _ in pairs(tab(st.Peer) or {}) do peers=peers+1 end
+   r.state=str(st.BackendState);r.auth_url=str(st.AuthURL);r.version=str(st.Version);r.health=tab(st.Health)
+   r.self={name=str(self.HostName),dns=str(self.DNSName),ips=tab(self.TailscaleIPs),online=self.Online==true};r.peers=peers
+   r.tailnet=tab(st.CurrentTailnet) and str(st.CurrentTailnet.Name) or nil
+  end
+  local prefs=M.decode(ts_cli('debug prefs'))
+  if prefs then r.routes=type(prefs.AdvertiseRoutes)=='table' and prefs.AdvertiseRoutes or {};r.want_running=prefs.WantRunning==true end
+ end
+ return r
+end
+function M.ts_check()
+ local out=M.capture('curl -fsS -m 20 "https://pkgs.tailscale.com/stable/?mode=json" 2>/dev/null',65536)
+ local d=M.decode(out);local v=d and d.TarballsVersion
+ if type(v)~='string' or not v:match('^%d+%.%d+%.%d+$') or not d.Tarballs or d.Tarballs.arm~=('tailscale_'..v..'_arm.tgz') then error('Could not read the latest Tailscale release') end
+ local sha=M.capture('curl -fsS -m 20 "https://pkgs.tailscale.com/stable/tailscale_'..v..'_arm.tgz.sha256" 2>/dev/null',256):match('^(%x+)')
+ if not sha or #sha~=64 then error('Could not read the release checksum') end
+ local latest={version=v,sha256=sha:lower(),checked=os.time()}
+ M.exec('mkdir -p '..M.ts_ram);M.write(M.ts_ram..'/latest.json',latest)
+ return latest
+end
+function M.ts_install()
+ local latest=M.decode(M.read(M.ts_ram..'/latest.json',1024))
+ if not latest or type(latest.version)~='string' or not latest.version:match('^%d+%.%d+%.%d+$') or type(latest.sha256)~='string' or not latest.sha256:match('^%x+$') or #latest.sha256~=64 then error('Check for the latest version first') end
+ if os.time()-(tonumber(latest.checked) or 0)>3600 then error('The version check is over an hour old; check again') end
+ if ts_pid('install') then error('A download is already running') end
+ local mem=tonumber(M.capture("awk '/MemAvailable/{print $2}' /proc/meminfo",32):match('%d+') or '')
+ if mem and mem<100000 then error('Not enough free memory for Tailscale (about 100 MB needed)') end
+ M.exec('mkdir -p '..M.ts_root)
+ M.write(M.ts_root..'/pinned','VERSION='..latest.version..'\nSHA256='..latest.sha256..'\n')
+ M.write(M.ts_ram..'/progress','downloading '..latest.version)
+ assert(M.exec('/bin/sh -c '..M.quote('echo $$ > '..M.ts_ram..'/install.pid; exec /bin/sh '..M.ts_script..' install')..' </dev/null >/dev/null 2>&1 &'),'Unable to start the download')
+ M.exec('logger -t orbit '..M.quote('Owner installing Tailscale '..latest.version))
+ return {installing=latest.version}
+end
+function M.ts_run(on)
+ if on then
+  if not ts_pinned() then error('Install Tailscale first') end
+  assert(M.exec('/bin/sh '..M.ts_script..' start </dev/null >/dev/null 2>&1'),'Unable to start Tailscale')
+ else
+  M.exec('/bin/sh '..M.ts_script..' stop </dev/null >/dev/null 2>&1')
+ end
+ M.exec('logger -t orbit '..M.quote('Owner '..(on and 'started' or 'stopped')..' Tailscale'))
+ return {wanted=on}
+end
+function M.ts_autostart(on)
+ M.exec('mkdir -p '..M.ts_root)
+ if on then M.write(M.ts_root..'/autostart','1') else os.remove(M.ts_root..'/autostart') end
+ return {autostart=on}
+end
+local function ts_need_daemon() if not ts_pid('tailscaled') then error('Start Tailscale first') end end
+function M.ts_login(conn,share)
+ ts_need_daemon()
+ local routes=share and lan_cidr(conn) or ''
+ local hostname=((M.call(conn,'system','board',{}).hostname or 'orbit-ap'):gsub('[^%w%-]','-'))
+ local out=M.ts_ram..'/up.out'
+ -- One sign-in attempt at a time; 'up' waits for the browser sign-in.
+ local old=(M.read(M.ts_ram..'/up.pid',32) or ''):match('^(%d+)')
+ if old then M.exec('kill '..old..' 2>/dev/null') end
+ os.remove(out)
+ -- Orbit's firewall draft handles forwarding; keep Tailscale away from
+ -- iptables and the access point's resolver.
+ local cmd='echo $$ > '..M.ts_ram..'/up.pid; exec '..TS_CLI..' up --reset --accept-dns=false --accept-routes=false --netfilter-mode=off --hostname='..M.quote(hostname)..' --advertise-routes='..M.quote(routes)..' --timeout=15m >'..out..' 2>&1'
+ assert(M.exec('/bin/sh -c '..M.quote(cmd)..' </dev/null >/dev/null 2>&1 &'),'Unable to start sign-in')
+ for _=1,20 do
+  M.exec('sleep 1')
+  local text=M.read(out,8192) or ''
+  local url=text:match('(https://login%.tailscale%.com/%S+)')
+  if url then return {auth_url=url} end
+  local st=M.decode(ts_cli('status --json'))
+  if st and st.BackendState=='Running' then return {state='Running'} end
+  if text:match('[Ee]rror') then error((text:gsub('%s+$',''):sub(1,300))) end
+ end
+ error('Tailscale did not return a sign-in link; check the Internet connection')
+end
+function M.ts_logout() ts_need_daemon();ts_cli('logout',4096);M.exec("logger -t orbit 'Owner signed Tailscale out'");return {logged_out=true} end
+function M.ts_share(conn,on)
+ ts_need_daemon()
+ local routes=on and lan_cidr(conn) or ''
+ local f=io.popen(TS_CLI..' set --advertise-routes='..M.quote(routes)..' 2>&1; echo "rc=$?"','r')
+ local text=f and f:read('*a') or '';if f then f:close() end
+ if not text:match('rc=0') then error('Tailscale did not accept the route change: '..text:gsub('rc=%d+',''):sub(1,200)) end
+ local prefs=M.decode(ts_cli('debug prefs'))
+ return {routes=prefs and type(prefs.AdvertiseRoutes)=='table' and prefs.AdvertiseRoutes or {}}
+end
+-- Wake-on-LAN. iperf here cannot send broadcasts, so the magic packet is
+-- sent as unicast to the target MAC through a temporary on-link route and
+-- permanent neighbour entry for a documentation address (192.0.2.9, never
+-- used on real networks); both are removed straight away.
+function M.wake(mac)
+ if type(mac)~='string' then error('Invalid MAC address') end
+ mac=mac:lower()
+ if not mac:match('^%x%x:%x%x:%x%x:%x%x:%x%x:%x%x$') then error('Invalid MAC address') end
+ local bytes={};for h in mac:gmatch('%x%x') do bytes[#bytes+1]=tonumber(h,16) end
+ if bytes[1]%2==1 or mac=='00:00:00:00:00:00' then error('Use a device (unicast) MAC address') end
+ if not M.exec('command -v iperf >/dev/null 2>&1') then error('This firmware has no packet sender for Wake-on-LAN') end
+ local m=string.char(unpack(bytes))
+ M.write('/tmp/orbit-wol.bin',string.rep('\0',128)..string.rep('\255',6)..string.rep(m,16)..string.rep('\0',26))
+ local script='ip route replace 192.0.2.9/32 dev br-lan && ip neigh replace 192.0.2.9 lladdr '..mac..' dev br-lan nud permanent && iperf -u -c 192.0.2.9 -p 9 -l 256 -F /tmp/orbit-wol.bin -n 256 -t 1 >/tmp/orbit-wol.log 2>&1; rc=$?; ip neigh del 192.0.2.9 dev br-lan 2>/dev/null; ip route del 192.0.2.9/32 dev br-lan 2>/dev/null; rm -f /tmp/orbit-wol.bin; exit $rc'
+ local ok=M.exec('/bin/sh -c '..M.quote(script))
+ local log=M.read('/tmp/orbit-wol.log',2048) or '';os.remove('/tmp/orbit-wol.log')
+ if not ok or not log:match('Sent %d+ datagram') then error('The magic packet could not be sent') end
+ M.exec('logger -t orbit '..M.quote('Owner sent Wake-on-LAN to '..mac))
+ return {sent=true,mac=mac}
+end
 return M

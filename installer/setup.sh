@@ -208,6 +208,7 @@ uninstall() {
     step uninstall
     [ -f "$OWNER/installed" ] || [ -d "$OWNER" ] || die 'owner-control is not installed'
     [ ! -f "$ROOT/tmp/orbit-maintenance.json" ] || die 'close the Orbit SSH window first'
+    if [ -z "${ORBIT_ROOT:-}" ] && [ -f "$OWNER/studio/tailscale.sh" ]; then act sh "$OWNER/studio/tailscale.sh" stop; fi
     if [ -f "$OWNER/originals-format" ]; then
         work="$ROOT/tmp/orbit-restore"; rm -rf "$work"; mkdir -p "$work"
         tar xzf "$OWNER/original-files.tar.gz" -C "$work"
