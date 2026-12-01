@@ -111,7 +111,9 @@ try{
  assert((await page.locator('#page').innerText()).includes('DNS server'));
  pass('Ad blocking offers lists, update schedules, a domain check and router instructions');
  {const on=(await page.locator('#adblock-form button[type="submit"]').innerText()).includes('Save');
-  if(on){await page.locator('section:has(h3:text("Is it working?"))').waitFor({timeout:30000});const t=await page.locator('section:has(h3:text("Is it working?"))').innerText();assert(/Lookups|Statistics are off/.test(t));}
+  if(on){const sec=page.locator('section:has(h3:text("Is it working?"))');await sec.waitFor({timeout:30000});const t=await sec.innerText();assert(/Lookups|Statistics are off/.test(t));
+   if(await sec.locator('.stats-tabs').count()){assert.equal(await sec.locator('table').count(),1);await sec.locator('[data-action="ab-stats-tab"][data-tab="devices"]').click();await page.waitForTimeout(300);
+    assert((await page.locator('section:has(h3:text("Is it working?")) th').allInnerTexts()).join(' ').toLowerCase().includes('lookups'));await page.locator('section:has(h3:text("Is it working?")) [data-action="ab-stats-tab"][data-tab="domains"]').click();}}
   else assert.equal(await page.locator('section:has(h3:text("Is it working?"))').count(),0);
   pass(on?'Ad-blocking statistics panel shows lookups, blocked share and devices':'Ad-blocking statistics stay hidden while blocking is off');}
  await page.screenshot({path:out+'administration-dark.png',fullPage:true});

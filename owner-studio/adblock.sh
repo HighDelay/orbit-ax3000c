@@ -183,8 +183,9 @@ stats_merge() {
 	rm -f "$R/dns.work"
 	mv -f "$ST/totals.new" "$ST/totals"
 	sort -n "$ST/hours.new" 2>/dev/null > "$ST/hours"; rm -f "$ST/hours.new"
-	sort -k2,2nr "$ST/domains.all" 2>/dev/null | head -n 500 > "$ST/domains"; rm -f "$ST/domains.all"
-	sort -k2,2nr "$ST/clients.all" 2>/dev/null | head -n 100 > "$ST/clients"; rm -f "$ST/clients.all"
+	# This busybox sort ignores -k, so sort on a leading count and swap back.
+	awk '{ print $2, $1 }' "$ST/domains.all" 2>/dev/null | sort -rn | head -n 500 | awk '{ print $2, $1 }' > "$ST/domains"; rm -f "$ST/domains.all"
+	awk '{ print $2, $1, $3 }' "$ST/clients.all" 2>/dev/null | sort -rn | head -n 100 | awk '{ print $2, $1, $3 }' > "$ST/clients"; rm -f "$ST/clients.all"
 	echo "$now" > "$ST/updated"
 }
 stats_loop() {

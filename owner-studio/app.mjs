@@ -1047,7 +1047,7 @@ function adblockStatsPanel(a){
  const toggle=`<label class="toggle" title="Collect statistics"><input type="checkbox" id="ab-stats-toggle" aria-label="Collect statistics" ${st?.collecting!==false?'checked':''}><span class="toggle-track"></span></label>`;
  if(!st)return panel('Is it working?','Queries answered by this access point','<div class="loading-state"><span class="spinner"></span>Reading statistics…</div>',toggle,'','activity');
  if(!st.collecting)return panel('Is it working?','Statistics are off',`<p class="mini-info first">Turn statistics on to see how many lookups devices send here and how many are blocked.</p>`,toggle,'','activity');
- const q=st.queries||0,b=st.blocked||0,pct=q?(b*100/q):0,clients=arr(st.clients),domains=arr(st.domains);
+ const q=st.queries||0,b=st.blocked||0,pct=q?(b*100/q):0,clients=[...arr(st.clients)].sort((x,y)=>(y[1]||0)-(x[1]||0)),domains=[...arr(st.domains)].sort((x,y)=>(y[1]||0)-(x[1]||0)||String(x[0]).localeCompare(y[0]));
  const now=Math.floor(Date.now()/3600000)*3600,hours=new Map(arr(st.hours).map(x=>[x[0],x]));
  const slots=Array.from({length:24},(_,i)=>now-(23-i)*3600),series=[{name:'Queries',values:slots.map(t=>hours.get(t)?.[1]??0)},{name:'Blocked',values:slots.map(t=>hours.get(t)?.[2]??0)}];
  const age=st.since?Math.max(0,Date.now()/1000-st.since):0;
@@ -1059,7 +1059,7 @@ function adblockStatsPanel(a){
  const top=table(['Blocked domain','Times',''],domains.map(([d,n])=>[`<span class="mono">${h(d)}</span>`,h(n),btn('Allow','adblock-allow-domain','quiet compact',`data-domain="${h(d)}"`,'check')]),'Nothing blocked yet.');
  const devs=table(['Device','Lookups','Blocked'],clients.map(([ip,cq,cb])=>[`${h(deviceLabel(ip)||'Device')}<small class="mono">${h(ip)}</small>`,h(cq),`${h(cb)}<small>${cq?(cb*100/cq).toFixed(1):'0'}%</small>`]),'No devices yet.');
  return panel('Is it working?',`Lookups answered by this access point${st.since?` since ${h(new Date(st.since*1000).toLocaleString())}`:''}`,
-  verdict+cards+chart+`<div class="two-col">${top}${devs}</div><div class="modal-actions start">${btn('Reset statistics','adblock-stats-reset','quiet compact','','trash')}</div><p class="mini-info">Only counts are kept, in memory, and they start again after a restart. Orbit keeps no list of the sites each device visits. Lookups the access point makes for itself are not counted.</p>`,
+  verdict+cards+chart+`<div class="tabs stats-tabs" role="tablist">${[['domains','Blocked domains',domains.length],['devices','Devices',clients.length]].map(([id,title,n])=>`<button type="button" class="tab ${id===(state.abStatsTab||'domains')?'active':''}" role="tab" aria-selected="${id===(state.abStatsTab||'domains')}" data-action="ab-stats-tab" data-tab="${id}"><span>${title}</span><span class="tab-count">${n}</span></button>`).join('')}</div>${(state.abStatsTab||'domains')==='devices'?devs:top}<div class="modal-actions start">${btn('Reset statistics','adblock-stats-reset','quiet compact','','trash')}</div><p class="mini-info">Only counts are kept, in memory, and they start again after a restart. Orbit keeps no list of the sites each device visits. Lookups the access point makes for itself are not counted.</p>`,
   toggle,'','activity');
 }
 // Wake-on-LAN (Clients -> Wake). Every device the access point knows of:
@@ -1162,6 +1162,7 @@ document.addEventListener('click',async event=>{
   else if(action==='wifi-tab'){state.wifiTab=el.dataset.tab;render();enter();}
   else if(action==='conn-refresh')await loadConnections();
   else if(action==='history-clear'){const kind=el.dataset.kind;await confirmAction(`Clear ${el.dataset.title.toLowerCase()}?`,kind==='restarts'?'The stability summary starts again from the next restart. A copy of the current list is kept on the access point.':'This cannot be undone.',async()=>{state.data.histories=await backend('history_clear',{kind},40000);state.histTime=Date.now();if(kind==='iperf'&&state.data.iperf)state.data.iperf.results=[];if(['restarts','firmware','speedtest'].includes(kind))await refresh(true);render();toast('Cleared.');});}
+  else if(action==='ab-stats-tab'){state.abStatsTab=el.dataset.tab;render();}
   else if(action==='adblock-allow-domain'){state.data.adblock=await backend('adblock_allow',{domain:el.dataset.domain},20000);state.abTime=Date.now();render();toast(`${el.dataset.domain} allowed. The blocklist reloads in a few seconds.`);}
   else if(action==='adblock-stats-reset')await confirmAction('Reset ad-blocking statistics?','Counts start again from zero. Blocking is not affected.',async()=>{state.data.abStats=await backend('adblock_stats_reset',{},20000);state.abStatsTime=Date.now();render();toast('Statistics reset.');});
   else if(action==='adblock-update'){state.data.adblock=await backend('adblock_update',{},20000);state.abTime=Date.now();render();toast('Updating the blocklist…');}
