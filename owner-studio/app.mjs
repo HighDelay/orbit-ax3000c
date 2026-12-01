@@ -1002,7 +1002,7 @@ const AB_LISTS=[['oisd-small','OISD Small','Ads and trackers with the fewest fal
  ['stevenblack','StevenBlack Unified','Ads and malware hosts; a long-standing hosts list.',81000],
  ['hagezi-pro-mini','HaGeZi Pro mini','Stronger blocking of ads, trackers and telemetry; still conservative.',96000],
  ['hagezi-normal','HaGeZi Normal','Broad blocking; occasional breakage on some sites.',180000]];
-const AB_ADDONS=[['native-samsung','Samsung','Smart TV and phone telemetry.',200],['native-lgwebos','LG webOS','LG TV telemetry and ads.',600],['native-roku','Roku','Roku telemetry.',100],
+const AB_ADDONS=[['hostsvn','hostsVN','Vietnamese ads and trackers (18,000+ domains).',18600],['abpvn','ABPVN','Ad servers from the Vietnamese ABPVN filter list (its domain rules only).',80],['native-samsung','Samsung','Smart TV and phone telemetry.',200],['native-lgwebos','LG webOS','LG TV telemetry and ads.',600],['native-roku','Roku','Roku telemetry.',100],
  ['native-amazon','Amazon','Fire TV, Echo and Kindle telemetry. Can affect some Alexa features.',450],['native-apple','Apple','Apple telemetry. Can affect crash reports and some iCloud diagnostics.',130],
  ['native-winoffice','Windows & Office','Windows and Office telemetry.',500],['native-xiaomi','Xiaomi','Xiaomi phone and smart-home telemetry. Can affect some Mi Home features.',450],
  ['native-huawei','Huawei','Huawei telemetry.',230],['native-oppo-realme','OPPO & Realme','OPPO and Realme telemetry.',650],['native-vivo','vivo','vivo telemetry.',370],

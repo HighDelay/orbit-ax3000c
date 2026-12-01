@@ -491,7 +491,7 @@ M.adblock_root=M.root..'/adblock'
 M.adblock_ram='/tmp/orbit-adblock'
 M.adblock_script='/etc/owner-control/studio/adblock.sh'
 M.adblock_lists={['oisd-small']=true,['hagezi-light']=true,['hagezi-pro-mini']=true,['hagezi-normal']=true,stevenblack=true}
-M.adblock_addons={peterlowe=true,['native-amazon']=true,['native-apple']=true,['native-huawei']=true,['native-lgwebos']=true,['native-oppo-realme']=true,['native-roku']=true,['native-samsung']=true,['native-tiktok']=true,['native-vivo']=true,['native-winoffice']=true,['native-xiaomi']=true}
+M.adblock_addons={hostsvn=true,abpvn=true,peterlowe=true,['native-amazon']=true,['native-apple']=true,['native-huawei']=true,['native-lgwebos']=true,['native-oppo-realme']=true,['native-roku']=true,['native-samsung']=true,['native-tiktok']=true,['native-vivo']=true,['native-winoffice']=true,['native-xiaomi']=true}
 M.adblock_upstreams={google=true,cloudflare=true,quad9=true}
 M.adblock_intervals={daily=true,weekly=true,manual=true}
 local function ab_settings()

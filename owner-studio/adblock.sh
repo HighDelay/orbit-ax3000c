@@ -25,6 +25,8 @@ source_url() {
 		hagezi-pro-mini) echo "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/dnsmasq/pro.mini.txt dnsmasq" ;;
 		oisd-small) echo "https://small.oisd.nl/dnsmasq2 dnsmasq" ;;
 		stevenblack) echo "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts hosts" ;;
+		hostsvn) echo "https://raw.githubusercontent.com/bigdargon/hostsVN/master/hosts hosts" ;;
+		abpvn) echo "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn.txt abp" ;;
 		peterlowe) echo "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=dnsmasq-server&showintro=0&mimetype=plaintext dnsmasq" ;;
 		native-amazon|native-apple|native-huawei|native-lgwebos|native-oppo-realme|native-roku|native-samsung|native-tiktok|native-vivo|native-winoffice|native-xiaomi)
 			echo "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/dnsmasq/native.${1#native-}.txt dnsmasq" ;;
@@ -89,7 +91,12 @@ fetch_one() {
 	url=${src% *} format=${src#* }
 	rm -f "$R/raw"
 	curl -fsS --connect-timeout 20 --max-time 180 -o "$R/raw" "$url" || { note "download failed: $1"; rm -f "$R/raw"; return 1; }
-	if [ "$format" = dnsmasq ]; then
+	if [ "$format" = abp ]; then
+		# Adblock Plus lists: only whole-domain rules (||name^, optionally with
+		# request-type options) apply to DNS. Site-specific ($domain=), path,
+		# exception (@@) and element-hiding rules are left out.
+		grep -E '^\|\|[a-z0-9.-]+\^(\$(third-party|3p|script|image|xmlhttprequest|subdocument|popup|all|document|important)(,(third-party|3p|script|image|xmlhttprequest|subdocument|popup|all|document|important))*)?$' "$R/raw" | sed 's/^||//; s/\^.*$//' | tr 'A-Z' 'a-z'
+	elif [ "$format" = dnsmasq ]; then
 		# local=/name/, server=/name/ (Peter Lowe) or address=/name/ lines.
 		awk -F/ '/^(local|server|address)=\/[^\/]+\/(0\.0\.0\.0|::)?$/ { print tolower($2) }' "$R/raw"
 	else
