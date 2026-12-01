@@ -101,11 +101,22 @@ stop() {
 		running && kill -9 "$(cat "$R/tailscaled.pid")" 2>/dev/null
 	fi
 	rm -f "$R/tailscaled.pid"
-	note 'stopped'
+	# Free the RAM the two programs occupy (about 70 MB). Start downloads the
+	# pinned, checksum-verified version again; the login state stays in /etc.
+	rm -f "$BIN" "$CLI" "$R/binary-version"; rm -rf "$R/state"
+	echo unloaded > "$R/progress"
+	note 'stopped and unloaded from memory'
 }
 
 case "$1" in
 	install)
+		# While stopped, only record the version: it is downloaded on start,
+		# so nothing sits in RAM unused.
+		if [ ! -f "$R/wanted" ]; then
+			rm -f "$BIN" "$CLI" "$R/binary-version"
+			pinned && echo ready > "$R/progress" && note "installed version set to $VERSION; downloads on start"
+			exit 0
+		fi
 		# Download first; restart only once the new binary is verified, so a
 		# failed update leaves the running copy untouched.
 		fetch || exit 1
