@@ -16,13 +16,18 @@ mkdir -p "$S" "$R" /tmp/dnsmasq.d
 
 note() { echo "$(date '+%F %T') $*" >> "$R/log"; [ "$(wc -c < "$R/log")" -lt 32768 ] || { tail -n 100 "$R/log" > "$R/log.new"; mv "$R/log.new" "$R/log"; }; }
 state() { printf '%s' "$1" > "$R/state"; }
-setting() { sed -n "s/^$1=\([a-z0-9-]*\)$/\1/p" "$S/settings" 2>/dev/null; }
+setting() { sed -n "s/^$1=\([a-z0-9,.-]*\)$/\1/p" "$S/settings" 2>/dev/null; }
 
 source_url() {
 	case "$1" in
 		hagezi-light) echo "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/dnsmasq/light.txt dnsmasq" ;;
 		hagezi-normal) echo "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/dnsmasq/multi.txt dnsmasq" ;;
+		hagezi-pro-mini) echo "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/dnsmasq/pro.mini.txt dnsmasq" ;;
+		oisd-small) echo "https://small.oisd.nl/dnsmasq2 dnsmasq" ;;
 		stevenblack) echo "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts hosts" ;;
+		peterlowe) echo "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=dnsmasq-server&showintro=0&mimetype=plaintext dnsmasq" ;;
+		native-amazon|native-apple|native-huawei|native-lgwebos|native-oppo-realme|native-roku|native-samsung|native-tiktok|native-vivo|native-winoffice|native-xiaomi)
+			echo "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/dnsmasq/native.${1#native-}.txt dnsmasq" ;;
 		*) return 1 ;;
 	esac
 }
@@ -78,25 +83,36 @@ build() {
 	[ "$(cat "$R/count")" -ge 1000 ] || { note "too few domains ($(cat "$R/count"))"; return 1; }
 }
 
-download() {
-	list=$(setting list)
-	src=$(source_url "$list") || { note "unknown list $list"; return 1; }
+fetch_one() {
+	# fetch_one <id>: append the list's valid domains to $R/domains.new.
+	src=$(source_url "$1") || { note "unknown list $1"; return 1; }
 	url=${src% *} format=${src#* }
-	avail=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
-	if [ "${avail:-0}" -lt 50000 ]; then note "not enough memory (${avail} kB)"; return 1; fi
-	state updating; note "downloading $list"
 	rm -f "$R/raw"
-	curl -fsS --connect-timeout 20 --max-time 180 -o "$R/raw" "$url" || { note 'download failed'; rm -f "$R/raw"; return 1; }
+	curl -fsS --connect-timeout 20 --max-time 180 -o "$R/raw" "$url" || { note "download failed: $1"; rm -f "$R/raw"; return 1; }
 	if [ "$format" = dnsmasq ]; then
-		awk -F/ '/^local=\/[^\/]+\/$/ { print tolower($2) }' "$R/raw"
+		# local=/name/, server=/name/ (Peter Lowe) or address=/name/ lines.
+		awk -F/ '/^(local|server|address)=\/[^\/]+\/(0\.0\.0\.0|::)?$/ { print tolower($2) }' "$R/raw"
 	else
 		awk '($1 == "0.0.0.0" || $1 == "127.0.0.1") && NF >= 2 { print tolower($2) }' "$R/raw"
-	fi | grep -E '^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)+$' | grep -v -E '^[0-9.]+$' | sort -u > "$R/domains.new"
+	fi >> "$R/domains.new"
 	rm -f "$R/raw"
-	n=$(wc -l < "$R/domains.new")
-	[ "$n" -ge 1000 ] || { note "list looks wrong ($n domains)"; rm -f "$R/domains.new"; return 1; }
-	mv -f "$R/domains.new" "$R/domains"
-	echo "$list" > "$R/domains.list"
+}
+
+download() {
+	list=$(setting list); addons=$(setting addons)
+	avail=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
+	if [ "${avail:-0}" -lt 50000 ]; then note "not enough memory (${avail} kB)"; return 1; fi
+	state updating; note "downloading $list${addons:+ + $addons}"
+	: > "$R/domains.new"
+	fetch_one "$list" || { rm -f "$R/domains.new"; return 1; }
+	# Add-ons are optional: one that fails is skipped, not fatal.
+	for a in $(echo "$addons" | tr ',' ' '); do fetch_one "$a" || note "skipped add-on $a"; done
+	grep -E '^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)+$' "$R/domains.new" | grep -v -E '^[0-9.]+$' | sort -u > "$R/domains.sorted"
+	rm -f "$R/domains.new"
+	n=$(wc -l < "$R/domains.sorted")
+	[ "$n" -ge 1000 ] || { note "list looks wrong ($n domains)"; rm -f "$R/domains.sorted"; return 1; }
+	mv -f "$R/domains.sorted" "$R/domains"
+	echo "$list${addons:+,$addons}" > "$R/domains.list"
 }
 
 update() {
@@ -107,7 +123,8 @@ update() {
 }
 
 rebuild() {
-	if [ "$(cat "$R/domains.list" 2>/dev/null)" != "$(setting list)" ]; then update; return; fi
+	addons=$(setting addons)
+	if [ "$(cat "$R/domains.list" 2>/dev/null)" != "$(setting list)${addons:+,$addons}" ]; then update; return; fi
 	build && load
 }
 

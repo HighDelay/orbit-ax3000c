@@ -105,7 +105,8 @@ try{
  assert((await page.locator('#action-description').innerText()).includes('copy'));await page.locator('#action-dialog button[value="cancel"]').click();await page.locator('#action-dialog').waitFor({state:'hidden'});
  pass('Histories panel lists clearable records with confirmation (cancelled, nothing cleared)');
  await nav('network');await ptab(page,'network:adblock');await page.locator('#adblock-form').waitFor({timeout:20000});
- assert.equal(await page.locator('#adblock-form input[name="list"]').count(),3);assert.equal(await page.locator('#adblock-form select[name="interval"] option').count(),3);
+ assert.equal(await page.locator('#adblock-form input[name="list"]').count(),5);assert.equal(await page.locator('#adblock-form input[name="addon"]').count(),12);
+ await page.locator('#adblock-form input[name="addon"][value="native-samsung"]').check();assert(/About \d+k rules/.test(await page.locator('#ab-estimate').innerText()));await page.locator('#adblock-form input[name="addon"][value="native-samsung"]').uncheck();assert.equal(await page.locator('#adblock-form select[name="interval"] option').count(),3);
  await page.locator('#adblock-test-form input').fill('example.com');await page.locator('#adblock-test-form button').click();await page.locator('#page .advice').filter({hasText:'example.com'}).waitFor({timeout:20000});
  assert((await page.locator('#page').innerText()).includes('DNS server'));
  pass('Ad blocking offers lists, update schedules, a domain check and router instructions');

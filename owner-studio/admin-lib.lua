@@ -490,12 +490,14 @@ end
 M.adblock_root=M.root..'/adblock'
 M.adblock_ram='/tmp/orbit-adblock'
 M.adblock_script='/etc/owner-control/studio/adblock.sh'
-M.adblock_lists={['hagezi-light']=true,['hagezi-normal']=true,stevenblack=true}
+M.adblock_lists={['oisd-small']=true,['hagezi-light']=true,['hagezi-pro-mini']=true,['hagezi-normal']=true,stevenblack=true}
+M.adblock_addons={peterlowe=true,['native-amazon']=true,['native-apple']=true,['native-huawei']=true,['native-lgwebos']=true,['native-oppo-realme']=true,['native-roku']=true,['native-samsung']=true,['native-tiktok']=true,['native-vivo']=true,['native-winoffice']=true,['native-xiaomi']=true}
 M.adblock_upstreams={google=true,cloudflare=true,quad9=true}
 M.adblock_intervals={daily=true,weekly=true,manual=true}
 local function ab_settings()
  local s=M.read(M.adblock_root..'/settings',512) or ''
- return {list=s:match('list=([%w%-]+)') or 'hagezi-light',upstream=s:match('upstream=([%w%-]+)') or 'google',interval=s:match('interval=(%a+)') or 'daily'}
+ local addons={};for a in (s:match('addons=([%w%-,]*)') or ''):gmatch('[%w%-]+') do if M.adblock_addons[a] then addons[#addons+1]=a end end
+ return {list=s:match('list=([%w%-]+)') or 'hagezi-light',upstream=s:match('upstream=([%w%-]+)') or 'google',interval=s:match('interval=(%a+)') or 'daily',addons=addons}
 end
 local function ab_allow()
  local out={};for line in (M.read(M.adblock_root..'/allow',16384) or ''):gmatch('[^\n]+') do out[#out+1]=line end;return out
@@ -508,7 +510,7 @@ local function ab_run(cmd)
 end
 function M.adblock_status()
  local st=ab_settings()
- local r={enabled=M.exec('[ -f '..M.adblock_root..'/enabled ]'),list=st.list,upstream=st.upstream,interval=st.interval,allow=ab_allow(),
+ local r={enabled=M.exec('[ -f '..M.adblock_root..'/enabled ]'),list=st.list,upstream=st.upstream,interval=st.interval,addons=st.addons,allow=ab_allow(),
 
   state=(M.read(M.adblock_ram..'/state',32) or 'off'):match('^(%a+)') or 'off',
   domains=tonumber((M.read(M.adblock_ram..'/count',32) or ''):match('%d+') or ''),
@@ -522,12 +524,17 @@ function M.adblock_status()
  r.mem_available_kb=tonumber(M.capture("awk '/MemAvailable/{print $2}' /proc/meminfo",32):match('%d+') or '')
  return r
 end
-function M.adblock_set(enabled,list,upstream,interval)
+function M.adblock_set(enabled,list,upstream,interval,addons)
  interval=interval or 'daily'
+ if addons~=nil and type(addons)~='table' then error('Invalid add-ons') end
+ local picked,seen={},{}
+ for _,a in ipairs(addons or {}) do if type(a)~='string' or not M.adblock_addons[a] then error('Unknown add-on list') end;if not seen[a] then seen[a]=true;picked[#picked+1]=a end end
+ table.sort(picked)
+ local addon_text=table.concat(picked,',')
  if type(enabled)~='boolean' or not M.adblock_lists[list] or not M.adblock_upstreams[upstream] or not M.adblock_intervals[interval] then error('Choose a supported list, upstream and update schedule') end
  local old=ab_settings()
  M.exec('mkdir -p '..M.adblock_root..' && chmod 700 '..M.adblock_root)
- M.write(M.adblock_root..'/settings','list='..list..'\nupstream='..upstream..'\ninterval='..interval..'\n')
+ M.write(M.adblock_root..'/settings','list='..list..'\nupstream='..upstream..'\ninterval='..interval..'\naddons='..addon_text..'\n')
  if enabled then
   if list=='hagezi-normal' then
    local mem=tonumber(M.capture("awk '/MemAvailable/{print $2}' /proc/meminfo",32):match('%d+') or '')
@@ -536,7 +543,7 @@ function M.adblock_set(enabled,list,upstream,interval)
   local was=M.exec('[ -f '..M.adblock_root..'/enabled ]')
   M.write(M.adblock_root..'/enabled','1')
   if not was then ab_run('start')
-  elseif old.list~=list then ab_run('update')
+  elseif old.list~=list or table.concat(old.addons,',')~=addon_text then ab_run('update')
   elseif old.upstream~=upstream then ab_run('rebuild') end
   if was and old.interval~=interval then ab_run('restart') end
  else
