@@ -585,4 +585,36 @@ function M.adblock_test(domain)
  local answer=M.capture('nslookup '..M.quote(domain)..' 127.0.0.1 2>&1 | tail -n +3',1024)
  return {domain=domain,listed=matched,allowed=allowed,blocked=(matched~=nil and allowed==nil and M.exec('[ -f /tmp/dnsmasq.d/orbit-adblock.conf ]')),answer=answer}
 end
+-- Ad-blocking statistics (counts only, kept in RAM by adblock.sh).
+local function ab_lines(name,limit)
+ local out={};for line in (M.read(M.adblock_ram..'/stats/'..name,65536) or ''):gmatch('[^\n]+') do
+  local f={};for w in line:gmatch('%S+') do f[#f+1]=w end;out[#out+1]=f;if limit and #out>=limit then break end end
+ return out
+end
+function M.adblock_stats()
+ local on=not M.exec('[ -f '..M.adblock_root..'/nostats ]')
+ local tot=ab_lines('totals')[1] or {}
+ local r={collecting=on,running=M.exec('kill -0 $(cat '..M.adblock_ram..'/stats.pid 2>/dev/null) 2>/dev/null'),
+  since=tonumber((M.read(M.adblock_ram..'/stats/since',32) or ''):match('%d+') or ''),updated=tonumber((M.read(M.adblock_ram..'/stats/updated',32) or ''):match('%d+') or ''),
+  queries=tonumber(tot[1] or 0) or 0,blocked=tonumber(tot[2] or 0) or 0,hours={},domains={},clients={}}
+ for _,f in ipairs(ab_lines('hours')) do r.hours[#r.hours+1]={tonumber(f[1]),tonumber(f[2]),tonumber(f[3])} end
+ for _,f in ipairs(ab_lines('domains',25)) do if f[1] and f[1]:match('^[%w%._-]+$') then r.domains[#r.domains+1]={f[1],tonumber(f[2])} end end
+ for _,f in ipairs(ab_lines('clients',25)) do if f[1] and f[1]:match('^[%x%.:]+$') then r.clients[#r.clients+1]={f[1],tonumber(f[2]),tonumber(f[3])} end end
+ -- Restart the collector if it is supposed to run but died.
+ if on and not r.running and M.exec('[ -f '..M.adblock_root..'/enabled ]') then ab_run('stats-start') end
+ return r
+end
+function M.adblock_stats_reset() M.exec('/bin/sh '..M.adblock_script..' stats-reset </dev/null >/dev/null 2>&1');return M.adblock_stats() end
+function M.adblock_stats_set(on)
+ if type(on)~='boolean' then error('Invalid request') end
+ local was=not M.exec('[ -f '..M.adblock_root..'/nostats ]')
+ M.exec('mkdir -p '..M.adblock_root)
+ if on then os.remove(M.adblock_root..'/nostats') else M.write(M.adblock_root..'/nostats','1') end
+ if was~=on and M.exec('[ -f '..M.adblock_root..'/enabled ]') then
+  -- dnsmasq logging is part of the generated config: rebuild, then (re)start the collector.
+  if on then ab_run('rebuild');ab_run('stats-start') else M.exec('kill $(cat '..M.adblock_ram..'/stats.pid 2>/dev/null) 2>/dev/null');ab_run('rebuild') end
+ end
+ M.exec('logger -t orbit '..M.quote('Owner turned ad-blocking statistics '..(on and 'on' or 'off')))
+ return M.adblock_stats()
+end
 return M

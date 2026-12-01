@@ -110,6 +110,10 @@ try{
  await page.locator('#adblock-test-form input').fill('example.com');await page.locator('#adblock-test-form button').click();await page.locator('#page .advice').filter({hasText:'example.com'}).waitFor({timeout:20000});
  assert((await page.locator('#page').innerText()).includes('DNS server'));
  pass('Ad blocking offers lists, update schedules, a domain check and router instructions');
+ {const on=(await page.locator('#adblock-form button[type="submit"]').innerText()).includes('Save');
+  if(on){await page.locator('section:has(h3:text("Is it working?"))').waitFor({timeout:30000});const t=await page.locator('section:has(h3:text("Is it working?"))').innerText();assert(/Lookups|Statistics are off/.test(t));}
+  else assert.equal(await page.locator('section:has(h3:text("Is it working?"))').count(),0);
+  pass(on?'Ad-blocking statistics panel shows lookups, blocked share and devices':'Ad-blocking statistics stay hidden while blocking is off');}
  await page.screenshot({path:out+'administration-dark.png',fullPage:true});
  await page.locator('#theme-button').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');await nav('overview');await page.screenshot({path:out+'overview-light.png',fullPage:true});pass('Light theme uses the pink accent');
  await page.reload();await page.locator('.stat-card').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');pass('Theme preference survives reload');

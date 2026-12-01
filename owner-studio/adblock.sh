@@ -5,6 +5,7 @@
 #   update     download the chosen list, build it and load it now
 #   rebuild    rebuild from the last download (allowlist or upstream changed)
 #   boot       start when blocking is enabled
+#   stats-start / stats-reset   query statistics (counts only, in RAM)
 # Settings live in /etc/owner-control/adblock/ (list id, upstream id,
 # allowlist); the blocklist itself is kept in RAM and rebuilt after a restart.
 # A list that stops dnsmasq from answering is removed again (fail open).
@@ -52,6 +53,8 @@ dns_ok() {
 
 load() {
 	# Install the built file, restart dnsmasq and make sure it still answers.
+	# A list finished after the owner turned blocking off is never loaded.
+	[ -f "$S/enabled" ] || { rm -f "$R/blocklist.conf"; note 'blocking was turned off; list not loaded'; return 1; }
 	mv -f "$R/blocklist.conf" "$CONF"
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1
 	if dns_ok; then
@@ -65,6 +68,8 @@ load() {
 
 build() {
 	# Domains: lower-case names with at least one dot and only DNS characters.
+	# Options are written first and separately; every domain becomes a
+	# local=/name/ line, so no domain can ever be read as an option.
 	[ -s "$R/domains" ] || return 1
 	list=$(setting list); up=$(setting upstream)
 	{
@@ -72,17 +77,20 @@ build() {
 		echo 'no-resolv'
 		for s in $(upstream_servers "$up"); do echo "server=$s"; done
 		echo 'cache-size=2000'
+		# Query statistics: dnsmasq logs to a RAM file that the stats loop
+		# empties every minute after counting it.
+		if [ ! -f "$S/nostats" ]; then echo 'log-queries'; echo "log-facility=$R/dns.log"; echo 'log-async=25'; fi
 		# Always reachable: list downloads and Tailscale.
 		for d in githubusercontent.com tailscale.com tailscale.io; do echo "server=/$d/#"; done
-		if [ -s "$S/allow" ]; then
-			grep -E '^[a-z0-9_.-]+\.[a-z0-9_-]+$' "$S/allow" | while read -r d; do echo "server=/$d/#"; done
-			grep -v -x -F -f "$S/allow" "$R/domains"
-		else
-			cat "$R/domains"
-		fi | awk '!/^server=|^#|^no-resolv|^cache-size/ { print "local=/" $0 "/"; next } { print }'
+		[ -s "$S/allow" ] && grep -E '^[a-z0-9_.-]+\.[a-z0-9_-]+$' "$S/allow" | while read -r d; do echo "server=/$d/#"; done
+		if [ -s "$S/allow" ]; then grep -v -x -F -f "$S/allow" "$R/domains"; else cat "$R/domains"; fi | awk '{ print "local=/" $0 "/" }'
 	} > "$R/blocklist.conf"
 	grep -c '^local=/' "$R/blocklist.conf" > "$R/count"
 	[ "$(cat "$R/count")" -ge 1000 ] || { note "too few domains ($(cat "$R/count"))"; return 1; }
+	# Never hand dnsmasq a file it would refuse: that would stop DNS entirely.
+	if ! dnsmasq --test -C "$R/blocklist.conf" >"$R/test.out" 2>&1; then
+		note "generated list failed dnsmasq's check: $(head -c 200 "$R/test.out")"; return 1
+	fi
 }
 
 fetch_one() {
@@ -137,6 +145,57 @@ rebuild() {
 
 running() { pid=$(cat "$R/updater.pid" 2>/dev/null) && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
 
+# Statistics: totals, the last 24 hourly buckets, blocked domains (top 500)
+# and per-device query counts (top 100). No per-device browsing history.
+ST=$R/stats
+stats_running() { pid=$(cat "$R/stats.pid" 2>/dev/null) && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
+stats_merge() {
+	mkdir -p "$ST"; now=$(date +%s)
+	cat "$R/dns.log" > "$R/dns.work" 2>/dev/null; : > "$R/dns.log"
+	touch "$ST/totals" "$ST/hours" "$ST/domains" "$ST/clients"
+	awk -v now="$now" -v tf="$ST/totals" -v hf="$ST/hours" -v df="$ST/domains" -v cf="$ST/clients" -v dir="$ST" '
+	BEGIN {
+		hour = int(now / 3600) * 3600
+		if ((getline l < tf) > 0) { split(l, a, " "); Q = a[1] + 0; B = a[2] + 0 }
+		while ((getline l < hf) > 0) { split(l, a, " "); if (a[1] > now - 86400) { HQ[a[1]] = a[2]; HB[a[1]] = a[3] } }
+		while ((getline l < df) > 0) { split(l, a, " "); D[a[1]] = a[2] }
+		while ((getline l < cf) > 0) { split(l, a, " "); CQ[a[1]] = a[2]; CB[a[1]] = a[3] }
+	}
+	function local_name(n) { return n ~ /(^|\.)(lan|local|localhost|arpa|invalid|test|onion|bind)$/ || n !~ /\./ }
+	/ query\[[A-Za-z0-9]+\] / {
+		n = $0; sub(/.* query\[[A-Za-z0-9]+\] /, "", n); split(n, p, " "); name = tolower(p[1]); ip = p[3]
+		if (ip == "127.0.0.1" || ip == "::1" || local_name(name)) next
+		Q++; HQ[hour]++; CQ[ip]++; last[name] = ip; next
+	}
+	/ config .* is NXDOMAIN$/ {
+		n = $0; sub(/.* config /, "", n); sub(/ is NXDOMAIN$/, "", n); name = tolower(n)
+		if (!(name in last)) next
+		ip = last[name]; delete last[name]
+		B++; HB[hour]++; CB[ip]++; D[name]++; next
+	}
+	END {
+		print Q + 0, B + 0 > (dir "/totals.new")
+		for (h in HQ) print h, HQ[h] + 0, HB[h] + 0 > (dir "/hours.new")
+		for (d in D) print d, D[d] > (dir "/domains.all")
+		for (c in CQ) print c, CQ[c] + 0, CB[c] + 0 > (dir "/clients.all")
+	}' "$R/dns.work"
+	rm -f "$R/dns.work"
+	mv -f "$ST/totals.new" "$ST/totals"
+	sort -n "$ST/hours.new" 2>/dev/null > "$ST/hours"; rm -f "$ST/hours.new"
+	sort -k2,2nr "$ST/domains.all" 2>/dev/null | head -n 500 > "$ST/domains"; rm -f "$ST/domains.all"
+	sort -k2,2nr "$ST/clients.all" 2>/dev/null | head -n 100 > "$ST/clients"; rm -f "$ST/clients.all"
+	echo "$now" > "$ST/updated"
+}
+stats_loop() {
+	echo $$ > "$R/stats.pid"
+	mkdir -p "$ST"; [ -s "$ST/since" ] || date +%s > "$ST/since"
+	while [ -f "$S/enabled" ] && [ ! -f "$S/nostats" ]; do
+		sleep 60
+		[ -s "$R/dns.log" ] && ( flock 8; stats_merge ) 8>"$R/stats.lock"
+	done
+	rm -f "$R/stats.pid" "$R/dns.log"
+}
+
 period() { case "$(setting interval)" in weekly) echo 604800 ;; manual) echo 0 ;; *) echo 86400 ;; esac; }
 
 updater() {
@@ -160,13 +219,19 @@ updater() {
 case "$1" in
 	start)
 		[ -f "$S/enabled" ] || exit 2
-		running && exit 0
-		/bin/sh "$0" updater </dev/null >/dev/null 2>&1 &
+		running || /bin/sh "$0" updater </dev/null >/dev/null 2>&1 &
+		[ -f "$S/nostats" ] || stats_running || /bin/sh "$0" stats-loop </dev/null >/dev/null 2>&1 &
 		;;
+	stats-start) [ -f "$S/enabled" ] && [ ! -f "$S/nostats" ] && ! stats_running && /bin/sh "$0" stats-loop </dev/null >/dev/null 2>&1 & ;;
+	stats-loop) stats_loop ;;
+	stats-reset) ( flock 8; rm -rf "$ST"; mkdir -p "$ST"; date +%s > "$ST/since" ) 8>"$R/stats.lock" ;;
 	stop)
 		if running; then kill "$(cat "$R/updater.pid")" 2>/dev/null; fi
-		rm -f "$R/updater.pid"
-		if [ -f "$CONF" ]; then rm -f "$CONF"; /etc/init.d/dnsmasq restart >/dev/null 2>&1; fi
+		if stats_running; then kill "$(cat "$R/stats.pid")" 2>/dev/null; fi
+		rm -f "$R/updater.pid" "$R/stats.pid"
+		# Wait for an update already in progress; it will not load (see load).
+		( flock 9; if [ -f "$CONF" ]; then rm -f "$CONF"; /etc/init.d/dnsmasq restart >/dev/null 2>&1; fi ) 9>"$R/lock"
+		rm -f "$R/dns.log"
 		state off; note 'stopped'
 		;;
 	update) ( flock 9; update ) 9>"$R/lock" ;;

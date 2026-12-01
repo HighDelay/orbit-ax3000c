@@ -226,6 +226,7 @@ $('#page').addEventListener('change',event=>{
   updateDraftBar();render();
  }
  if(el.id==='separate-ssid'){toggleSeparate(el.checked);return;}
+ if(el.id==='ab-stats-toggle'){backend('adblock_stats_set',{on:el.checked},20000).then(r=>{state.data.abStats=r;state.abStatsTime=Date.now();render();toast(el.checked?'Statistics on. DNS restarts briefly to start logging.':'Statistics off.');}).catch(error=>{toast(error.message,true);render();});return;}
  if(el.id==='ts-autostart'){backend('tailscale_autostart',{on:el.checked}).then(()=>{toast(el.checked?'Tailscale will start at boot.':'Tailscale will not start at boot.');loadTailscale();}).catch(error=>{toast(error.message,true);loadTailscale();});return;}
  if(el.id==='traffic-port'){state.port=el.value;render();}
  if(el.id==='rec-dev'||el.id==='rec-res'){state.rec[el.id==='rec-dev'?'dev':'res']=el.id==='rec-res'?Number(el.value):el.value;state.rec.error='';render();}
@@ -1031,7 +1032,34 @@ function adblockPanel(){
  // main router changed.
  const bridgeHowto=()=>panel('Use it for your whole home','One change on your main router',`<ol class="steps"><li>In your main router’s LAN or DHCP settings, set the <strong>DNS server</strong> handed to devices to <span class="mono">${h(ip)}</span>.</li><li>Reserve <span class="mono">${h(ip)}</span> for this access point in the router’s DHCP reservations, so its address never changes.</li><li>If the router also hands out IPv6 DNS servers, turn that off or point it here too; otherwise devices can bypass blocking over IPv6.</li><li>Reconnect a device (or wait for its lease to renew), then use <em>Check a domain</em> or open a site with ads.</li></ol>${banner('This access point has been restarting after power cuts. While it restarts, devices that use only this DNS cannot look up names for a minute or two. Adding a second DNS server on the router avoids that, but devices will sometimes use it and see ads.',true)}<p class="mini-info">Individual devices on your home network can also use <span class="mono">${h(ip)}</span> as their DNS server directly. Encrypted DNS in browsers (DNS over HTTPS) bypasses any DNS blocker.</p>`,'','','info');
  const howto=routerMode()?panel('Use it for your whole home','Nothing to change on another router',`<p class="mini-info first">This access point is running as your router (${h(state.data.opmode?.mode||'router')} mode), so devices that get their address from it already use <span class="mono">${h(ip)}</span> for DNS. Turn blocking on and reconnect a device, or wait for its lease to renew.</p>${banner('This unit has been restarting after power cuts. While it restarts, devices cannot look up names for a minute or two.',true)}<p class="mini-info">Devices with a manually set DNS server, and browsers using encrypted DNS (DNS over HTTPS), bypass any DNS blocker.</p>`,'','','info'):bridgeHowto();
- return `<div class="two-col">${main}${allow}</div>`+howto;
+ return `<div class="two-col">${main}${allow}</div>`+adblockStatsPanel(a)+howto;
+}
+async function loadAdblockStats(){
+ if(state.abStatsLoading)return;state.abStatsLoading=true;
+ try{state.data.abStats=await backend('adblock_stats',{},15000);}catch{}
+ finally{state.abStatsTime=Date.now();state.abStatsLoading=false;if(state.page==='network'&&state.tabs.network==='adblock'&&!$('#page').contains(document.activeElement))render();}
+}
+function adblockStatsPanel(a){
+ if(!a.enabled)return '';
+ const st=state.data.abStats;
+ if(!state.abStatsLoading&&Date.now()-(state.abStatsTime||0)>30000)setTimeout(loadAdblockStats,0);
+ const toggle=`<label class="toggle" title="Collect statistics"><input type="checkbox" id="ab-stats-toggle" aria-label="Collect statistics" ${st?.collecting!==false?'checked':''}><span class="toggle-track"></span></label>`;
+ if(!st)return panel('Is it working?','Queries answered by this access point','<div class="loading-state"><span class="spinner"></span>Reading statistics…</div>',toggle,'','activity');
+ if(!st.collecting)return panel('Is it working?','Statistics are off',`<p class="mini-info first">Turn statistics on to see how many lookups devices send here and how many are blocked.</p>`,toggle,'','activity');
+ const q=st.queries||0,b=st.blocked||0,pct=q?(b*100/q):0,clients=arr(st.clients),domains=arr(st.domains);
+ const now=Math.floor(Date.now()/3600000)*3600,hours=new Map(arr(st.hours).map(x=>[x[0],x]));
+ const slots=Array.from({length:24},(_,i)=>now-(23-i)*3600),series=[{name:'Queries',values:slots.map(t=>hours.get(t)?.[1]??0)},{name:'Blocked',values:slots.map(t=>hours.get(t)?.[2]??0)}];
+ const age=st.since?Math.max(0,Date.now()/1000-st.since):0;
+ const verdict=q===0?banner(age>300?'No device has used this access point for DNS yet. Check that your main router hands out <span class="mono">'+h(address())+'</span> as the DNS server, then reconnect a device.':'Collecting… the first numbers appear about a minute after devices start using this DNS.',age>300)
+  :b===0&&q>200?banner('Devices are using this DNS, but nothing has been blocked yet. Check a known ad domain with <em>Check a domain</em>.',true)
+  :`<div class="advice good">${icon('check')}<span>Working: ${clients.length} device${clients.length===1?'':'s'} use this DNS, and ${pct.toFixed(1)}% of lookups were blocked.</span></div>`;
+ const cards=`<div class="mini-stats"><div><small>Lookups</small><strong>${h(q.toLocaleString())}</strong></div><div><small>Blocked</small><strong>${h(b.toLocaleString())}</strong></div><div><small>Blocked share</small><strong>${pct.toFixed(1)}%</strong></div><div><small>Devices</small><strong>${clients.length}</strong></div></div>`;
+ const chart=svgChart(series,{height:120,format:v=>Math.round(v).toLocaleString()})+`<div class="legend-meta"><span>Last 24 hours, per hour</span><span>${st.updated?`Updated ${h(new Date(st.updated*1000).toLocaleTimeString())}`:''}</span></div>`;
+ const top=table(['Blocked domain','Times',''],domains.map(([d,n])=>[`<span class="mono">${h(d)}</span>`,h(n),btn('Allow','adblock-allow-domain','quiet compact',`data-domain="${h(d)}"`,'check')]),'Nothing blocked yet.');
+ const devs=table(['Device','Lookups','Blocked'],clients.map(([ip,cq,cb])=>[`${h(deviceLabel(ip)||'Device')}<small class="mono">${h(ip)}</small>`,h(cq),`${h(cb)}<small>${cq?(cb*100/cq).toFixed(1):'0'}%</small>`]),'No devices yet.');
+ return panel('Is it working?',`Lookups answered by this access point${st.since?` since ${h(new Date(st.since*1000).toLocaleString())}`:''}`,
+  verdict+cards+chart+`<div class="two-col">${top}${devs}</div><div class="modal-actions start">${btn('Reset statistics','adblock-stats-reset','quiet compact','','trash')}</div><p class="mini-info">Only counts are kept, in memory, and they start again after a restart. Orbit keeps no list of the sites each device visits. Lookups the access point makes for itself are not counted.</p>`,
+  toggle,'','activity');
 }
 // Wake-on-LAN (Clients -> Wake). Every device the access point knows of:
 // connected Wi-Fi and wired clients, the neighbour (ARP) table, which keeps
@@ -1110,7 +1138,7 @@ function prepareGuestRows(){
  toast('Guest bridge and firewall policy added to the review draft. Set passwords and enable its SSIDs before applying.');render();
 }
 
-const slowActions=new Set(['adblock-update','adblock-off','adblock-unallow','history-clear','iperf-start','iperf-stop','wake','ts-check','ts-install','ts-run','ts-login','ts-logout','ts-share','ts-autostart','upgrade','restore','speedtest','support-bundle','capture-download','scan','rename','block']);
+const slowActions=new Set(['adblock-allow-domain','adblock-stats-reset','adblock-update','adblock-off','adblock-unallow','history-clear','iperf-start','iperf-stop','wake','ts-check','ts-install','ts-run','ts-login','ts-logout','ts-share','ts-autostart','upgrade','restore','speedtest','support-bundle','capture-download','scan','rename','block']);
 document.addEventListener('click',event=>{
  const b=event.target.closest('.th-sort');if(!b)return;
  const key=b.dataset.sortKey,col=Number(b.dataset.col),cur=sorts[key];
@@ -1133,6 +1161,8 @@ document.addEventListener('click',async event=>{
   else if(action==='wifi-tab'){state.wifiTab=el.dataset.tab;render();enter();}
   else if(action==='conn-refresh')await loadConnections();
   else if(action==='history-clear'){const kind=el.dataset.kind;await confirmAction(`Clear ${el.dataset.title.toLowerCase()}?`,kind==='restarts'?'The stability summary starts again from the next restart. A copy of the current list is kept on the access point.':'This cannot be undone.',async()=>{state.data.histories=await backend('history_clear',{kind},40000);state.histTime=Date.now();if(kind==='iperf'&&state.data.iperf)state.data.iperf.results=[];if(['restarts','firmware','speedtest'].includes(kind))await refresh(true);render();toast('Cleared.');});}
+  else if(action==='adblock-allow-domain'){state.data.adblock=await backend('adblock_allow',{domain:el.dataset.domain},20000);state.abTime=Date.now();render();toast(`${el.dataset.domain} allowed. The blocklist reloads in a few seconds.`);}
+  else if(action==='adblock-stats-reset')await confirmAction('Reset ad-blocking statistics?','Counts start again from zero. Blocking is not affected.',async()=>{state.data.abStats=await backend('adblock_stats_reset',{},20000);state.abStatsTime=Date.now();render();toast('Statistics reset.');});
   else if(action==='adblock-update'){state.data.adblock=await backend('adblock_update',{},20000);state.abTime=Date.now();render();toast('Updating the blocklist…');}
   else if(action==='adblock-off'){const a=state.data.adblock||{};await confirmAction('Turn off ad blocking?','dnsmasq restarts without the blocklist; devices that use this access point for DNS see ads again.',async()=>{state.data.adblock=await backend('adblock_set',{enabled:false,list:a.list||'hagezi-light',upstream:a.upstream||'google',interval:a.interval||'daily',addons:arr(a.addons)},30000);state.abTime=Date.now();render();toast('Ad blocking is off.');});}
   else if(action==='adblock-unallow'){state.data.adblock=await backend('adblock_allow',{domain:el.dataset.domain,remove:true},20000);state.abTime=Date.now();render();toast('Removed. The blocklist reloads in a few seconds.');}
