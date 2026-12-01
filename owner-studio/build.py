@@ -16,7 +16,7 @@ for name in ['index.html','style.css','app.mjs','core.mjs','transaction.mjs','ic
     body=(SOURCE/name).read_text(encoding='utf-8').replace('.mjs','.js').encode()
     (BUILD/deployed).write_bytes(body)
     files['studio/web/'+deployed]=body
-for name in ['admin.lua','admin-lib.lua','ssh-expire.sh','expiry.lua','scheduled.lua','acl.json','tailscale.sh']:
+for name in ['admin.lua','admin-lib.lua','ssh-expire.sh','expiry.lua','scheduled.lua','acl.json','tailscale.sh','adblock.sh']:
     files['studio/'+name]=(SOURCE/name).read_bytes()
 boot=(ROOT/'permanent/boot.sh').read_text(encoding='utf-8')
 boot=boot.replace("cat /proc/sys/kernel/random/boot_id",'''# Orbit assets are persisted in /etc; the vendor /www overlay is volatile.
@@ -32,6 +32,10 @@ fi
 
 # Tailscale runs from RAM; start it in the background when the owner chose
 # "Start at boot". The runner downloads the pinned, checksum-verified version.
+# DNS ad blocking keeps its list in RAM; rebuild it in the background.
+if [ -f "$OWNER_ROOT/adblock/enabled" ] && [ -f "$OWNER_ROOT/studio/adblock.sh" ]; then
+    /bin/sh "$OWNER_ROOT/studio/adblock.sh" boot </dev/null >/dev/null 2>&1 &
+fi
 if [ -f "$OWNER_ROOT/tailscale/autostart" ] && [ -f "$OWNER_ROOT/studio/tailscale.sh" ]; then
     /bin/sh "$OWNER_ROOT/studio/tailscale.sh" boot </dev/null >/dev/null 2>&1 &
 fi
@@ -68,6 +72,7 @@ set -e
 [ ! -f /tmp/orbit-maintenance.json ] || { echo 'Close timed SSH before restoring the dashboard'; exit 1; }
 trap '/etc/init.d/cron start' EXIT
 [ ! -f /etc/owner-control/studio/tailscale.sh ] || sh /etc/owner-control/studio/tailscale.sh stop || true
+[ ! -f /etc/owner-control/studio/adblock.sh ] || { rm -f /etc/owner-control/adblock/enabled; sh /etc/owner-control/studio/adblock.sh stop; } || true
 # Keep the current log reader: the pre-Orbit copy shows rpcd passwords.
 cp /etc/owner-control/owner-log-reader.cgi /tmp/orbit-log-reader.keep
 /etc/init.d/cron stop
@@ -111,6 +116,9 @@ if [ ! -f /etc/orbit-dashboard-before.tar.gz ]; then
  mv /tmp/orbit-dashboard-before.tar.gz /etc/orbit-dashboard-before.tar.gz
 fi
 mkdir -p "$OWNER_ROOT/studio"
+# Long-running scripts are unlinked first, so running copies keep reading
+# their old file instead of the new bytes.
+rm -f "$OWNER_ROOT/studio/tailscale.sh" "$OWNER_ROOT/studio/adblock.sh"
 cp -R /tmp/orbit-studio-install/studio/. "$OWNER_ROOT/studio/"
 cp /tmp/orbit-studio-install/boot.sh "$OWNER_ROOT/boot.sh"
 cp /tmp/orbit-studio-install/owner-diagnostics.js "$OWNER_ROOT/owner-diagnostics.js"

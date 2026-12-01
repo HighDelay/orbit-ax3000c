@@ -104,6 +104,11 @@ try{
  await page.locator('[data-action="history-clear"][data-kind="restarts"]').click();await page.locator('#action-dialog').waitFor({state:'visible'});
  assert((await page.locator('#action-description').innerText()).includes('copy'));await page.locator('#action-dialog button[value="cancel"]').click();await page.locator('#action-dialog').waitFor({state:'hidden'});
  pass('Histories panel lists clearable records with confirmation (cancelled, nothing cleared)');
+ await nav('network');await ptab(page,'network:adblock');await page.locator('#adblock-form').waitFor({timeout:20000});
+ assert.equal(await page.locator('#adblock-form input[name="list"]').count(),3);assert.equal(await page.locator('#adblock-form select[name="interval"] option').count(),3);
+ await page.locator('#adblock-test-form input').fill('example.com');await page.locator('#adblock-test-form button').click();await page.locator('#page .advice').filter({hasText:'example.com'}).waitFor({timeout:20000});
+ assert((await page.locator('#page').innerText()).includes('DNS server'));
+ pass('Ad blocking offers lists, update schedules, a domain check and router instructions');
  await page.screenshot({path:out+'administration-dark.png',fullPage:true});
  await page.locator('#theme-button').click();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');await nav('overview');await page.screenshot({path:out+'overview-light.png',fullPage:true});pass('Light theme uses the pink accent');
  await page.reload();await page.locator('.stat-card').first().waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');pass('Theme preference survives reload');

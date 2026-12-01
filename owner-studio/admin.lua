@@ -171,12 +171,17 @@ local function action()
  elseif a=='iperf_start' then write_allowed();return M.iperf_start(conn,input.minutes)
  elseif a=='iperf_stop' then write_allowed();return M.iperf_stop()
  elseif a=='history_info' then return M.history_info()
+ elseif a=='adblock_status' then return M.adblock_status()
+ elseif a=='adblock_set' then write_allowed();no_maintenance();return M.adblock_set(input.enabled,input.list,input.upstream,input.interval)
+ elseif a=='adblock_update' then write_allowed();return M.adblock_update()
+ elseif a=='adblock_allow' then write_allowed();return M.adblock_allow(input.domain,input.remove==true)
+ elseif a=='adblock_test' then return M.adblock_test(input.domain)
  elseif a=='speedtest_state' then return {running=M.exec('pidof speedtest >/dev/null 2>&1')}
  elseif a=='history_clear' then write_allowed();if type(input.kind)~='string' then error('Invalid request') end;return M.history_clear(input.kind)
  end
  error('Unknown owner operation')
 end
-local mutate=input.action~='status' and input.action~='schedule_list' and input.action~='capture_status' and input.action~='names_get' and input.action~='tailscale_status' and input.action~='iperf_status' and input.action~='history_info' and input.action~='speedtest_state'
+local mutate=input.action~='status' and input.action~='schedule_list' and input.action~='capture_status' and input.action~='names_get' and input.action~='tailscale_status' and input.action~='iperf_status' and input.action~='history_info' and input.action~='speedtest_state' and input.action~='adblock_status' and input.action~='adblock_test'
 if mutate and not M.exec('mkdir /tmp/orbit-admin-lock 2>/dev/null') then
  -- uhttpd kills CGIs after 60 s; a lock older than that is left over.
  local made=tonumber(M.capture('date -r /tmp/orbit-admin-lock +%s 2>/dev/null',32):match('%d+') or '')

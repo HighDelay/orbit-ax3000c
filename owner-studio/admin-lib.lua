@@ -484,4 +484,98 @@ function M.history_clear(kind)
  M.exec('logger -t orbit '..M.quote('Owner cleared '..kind..' history'))
  return M.history_info()
 end
+-- DNS ad blocking: fixed list and upstream catalogues; the runner script does
+-- the download and loading. Settings are a small key=value file plus an
+-- allowlist of validated domains (at most 200).
+M.adblock_root=M.root..'/adblock'
+M.adblock_ram='/tmp/orbit-adblock'
+M.adblock_script='/etc/owner-control/studio/adblock.sh'
+M.adblock_lists={['hagezi-light']=true,['hagezi-normal']=true,stevenblack=true}
+M.adblock_upstreams={google=true,cloudflare=true,quad9=true}
+M.adblock_intervals={daily=true,weekly=true,manual=true}
+local function ab_settings()
+ local s=M.read(M.adblock_root..'/settings',512) or ''
+ return {list=s:match('list=([%w%-]+)') or 'hagezi-light',upstream=s:match('upstream=([%w%-]+)') or 'google',interval=s:match('interval=(%a+)') or 'daily'}
+end
+local function ab_allow()
+ local out={};for line in (M.read(M.adblock_root..'/allow',16384) or ''):gmatch('[^\n]+') do out[#out+1]=line end;return out
+end
+local function valid_domain(d)
+ return type(d)=='string' and #d<=253 and d:match('^[a-z0-9_]') and d:match('^[a-z0-9_.-]+$') and d:match('%.[a-z0-9_-]+$') and not d:find('%.%.') and not d:match('^[%d.]+$')
+end
+local function ab_run(cmd)
+ assert(M.exec('/bin/sh '..M.adblock_script..' '..cmd..' </dev/null >/dev/null 2>&1 &'),'Unable to start the ad-blocking task')
+end
+function M.adblock_status()
+ local st=ab_settings()
+ local r={enabled=M.exec('[ -f '..M.adblock_root..'/enabled ]'),list=st.list,upstream=st.upstream,interval=st.interval,allow=ab_allow(),
+
+  state=(M.read(M.adblock_ram..'/state',32) or 'off'):match('^(%a+)') or 'off',
+  domains=tonumber((M.read(M.adblock_ram..'/count',32) or ''):match('%d+') or ''),
+  updated=tonumber((M.read(M.adblock_ram..'/updated',32) or ''):match('%d+') or ''),
+  loaded=M.exec('[ -f /tmp/dnsmasq.d/orbit-adblock.conf ]'),
+  log=M.read(M.adblock_ram..'/log',2048)}
+ local period=({daily=86400,weekly=604800})[st.interval]
+ if r.enabled and r.updated and period then r.next=r.updated+period end
+ local pid=M.capture('pidof dnsmasq',64):match('^(%d+)')
+ if pid then r.dnsmasq_kb=tonumber(M.capture('grep VmRSS /proc/'..pid..'/status',128):match('(%d+)') or '') end
+ r.mem_available_kb=tonumber(M.capture("awk '/MemAvailable/{print $2}' /proc/meminfo",32):match('%d+') or '')
+ return r
+end
+function M.adblock_set(enabled,list,upstream,interval)
+ interval=interval or 'daily'
+ if type(enabled)~='boolean' or not M.adblock_lists[list] or not M.adblock_upstreams[upstream] or not M.adblock_intervals[interval] then error('Choose a supported list, upstream and update schedule') end
+ local old=ab_settings()
+ M.exec('mkdir -p '..M.adblock_root..' && chmod 700 '..M.adblock_root)
+ M.write(M.adblock_root..'/settings','list='..list..'\nupstream='..upstream..'\ninterval='..interval..'\n')
+ if enabled then
+  if list=='hagezi-normal' then
+   local mem=tonumber(M.capture("awk '/MemAvailable/{print $2}' /proc/meminfo",32):match('%d+') or '')
+   if mem and mem<70000 then error('Not enough free memory for the Normal list (about 70 MB needed); choose Light') end
+  end
+  local was=M.exec('[ -f '..M.adblock_root..'/enabled ]')
+  M.write(M.adblock_root..'/enabled','1')
+  if not was then ab_run('start')
+  elseif old.list~=list then ab_run('update')
+  elseif old.upstream~=upstream then ab_run('rebuild') end
+  if was and old.interval~=interval then ab_run('restart') end
+ else
+  os.remove(M.adblock_root..'/enabled')
+  M.exec('/bin/sh '..M.adblock_script..' stop </dev/null >/dev/null 2>&1')
+ end
+ M.exec('logger -t orbit '..M.quote('Owner '..(enabled and 'enabled' or 'disabled')..' DNS ad blocking ('..list..', '..upstream..')'))
+ return M.adblock_status()
+end
+function M.adblock_update()
+ if not M.exec('[ -f '..M.adblock_root..'/enabled ]') then error('Turn ad blocking on first') end
+ ab_run('update');M.exec('sleep 1');return M.adblock_status()
+end
+function M.adblock_allow(domain,remove)
+ if type(domain)~='string' then error('Enter a domain') end
+ domain=domain:lower():gsub('^%s+',''):gsub('%s+$',''):gsub('%.$','')
+ if not valid_domain(domain) then error('Enter a domain like ads.example.com') end
+ local list,out,found=ab_allow(),{},false
+ for _,d in ipairs(list) do if d==domain then found=true;if not remove then out[#out+1]=d end else out[#out+1]=d end end
+ if not remove and not found then if #list>=200 then error('At most 200 allowed domains') end;out[#out+1]=domain end
+ M.exec('mkdir -p '..M.adblock_root..' && chmod 700 '..M.adblock_root)
+ M.write(M.adblock_root..'/allow',#out>0 and table.concat(out,'\n')..'\n' or '')
+ if M.exec('[ -f '..M.adblock_root..'/enabled ]') then ab_run('rebuild') end
+ return M.adblock_status()
+end
+function M.adblock_test(domain)
+ if type(domain)~='string' then error('Enter a domain') end
+ domain=domain:lower():gsub('^%s+',''):gsub('%s+$',''):gsub('%.$','')
+ if not valid_domain(domain) then error('Enter a domain like ads.example.com') end
+ -- Find the listed name: the domain itself or any parent.
+ local matched
+ local d=domain
+ while d and d:find('%.') do
+  if M.exec('grep -q -x -F '..M.quote(d)..' '..M.adblock_ram..'/domains 2>/dev/null') then matched=d;break end
+  d=d:match('^[^.]+%.(.+)$')
+ end
+ local allowed
+ for _,a in ipairs(ab_allow()) do if domain==a or domain:sub(-#a-1)=='.'..a then allowed=a end end
+ local answer=M.capture('nslookup '..M.quote(domain)..' 127.0.0.1 2>&1 | tail -n +3',1024)
+ return {domain=domain,listed=matched,allowed=allowed,blocked=(matched~=nil and allowed==nil and M.exec('[ -f /tmp/dnsmasq.d/orbit-adblock.conf ]')),answer=answer}
+end
 return M

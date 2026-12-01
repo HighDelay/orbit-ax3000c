@@ -129,6 +129,7 @@ install_orbit() {
         mv "$ROOT/tmp/orbit-dashboard-before.tar.gz" "$ROOT/etc/orbit-dashboard-before.tar.gz"
     fi
     mkdir -p "$OWNER/studio"
+    rm -f "$OWNER/studio/tailscale.sh" "$OWNER/studio/adblock.sh"
     cp -R "$HERE/payload/studio/." "$OWNER/studio/"
     install_file "$HERE/payload/studio-rollback.sh" "$OWNER/studio-rollback.sh" 700
     chmod 700 "$OWNER/studio/ssh-expire.sh"
@@ -209,6 +210,7 @@ uninstall() {
     [ -f "$OWNER/installed" ] || [ -d "$OWNER" ] || die 'owner-control is not installed'
     [ ! -f "$ROOT/tmp/orbit-maintenance.json" ] || die 'close the Orbit SSH window first'
     if [ -z "${ORBIT_ROOT:-}" ] && [ -f "$OWNER/studio/tailscale.sh" ]; then act sh "$OWNER/studio/tailscale.sh" stop; fi
+    if [ -z "${ORBIT_ROOT:-}" ] && [ -f "$OWNER/studio/adblock.sh" ]; then act rm -f "$OWNER/adblock/enabled"; act sh "$OWNER/studio/adblock.sh" stop; fi
     if [ -f "$OWNER/originals-format" ]; then
         work="$ROOT/tmp/orbit-restore"; rm -rf "$work"; mkdir -p "$work"
         tar xzf "$OWNER/original-files.tar.gz" -C "$work"

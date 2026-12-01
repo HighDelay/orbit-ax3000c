@@ -1,0 +1,159 @@
+#!/bin/sh
+# Orbit DNS ad blocking for the firmware's dnsmasq 2.80. Fixed subcommands:
+#   start      start the daily updater (after the owner enabled blocking)
+#   stop       stop the updater and remove the blocklist from dnsmasq
+#   update     download the chosen list, build it and load it now
+#   rebuild    rebuild from the last download (allowlist or upstream changed)
+#   boot       start when blocking is enabled
+# Settings live in /etc/owner-control/adblock/ (list id, upstream id,
+# allowlist); the blocklist itself is kept in RAM and rebuilt after a restart.
+# A list that stops dnsmasq from answering is removed again (fail open).
+umask 077
+S=/etc/owner-control/adblock
+R=/tmp/orbit-adblock
+CONF=/tmp/dnsmasq.d/orbit-adblock.conf
+mkdir -p "$S" "$R" /tmp/dnsmasq.d
+
+note() { echo "$(date '+%F %T') $*" >> "$R/log"; [ "$(wc -c < "$R/log")" -lt 32768 ] || { tail -n 100 "$R/log" > "$R/log.new"; mv "$R/log.new" "$R/log"; }; }
+state() { printf '%s' "$1" > "$R/state"; }
+setting() { sed -n "s/^$1=\([a-z0-9-]*\)$/\1/p" "$S/settings" 2>/dev/null; }
+
+source_url() {
+	case "$1" in
+		hagezi-light) echo "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/dnsmasq/light.txt dnsmasq" ;;
+		hagezi-normal) echo "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/dnsmasq/multi.txt dnsmasq" ;;
+		stevenblack) echo "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts hosts" ;;
+		*) return 1 ;;
+	esac
+}
+upstream_servers() {
+	case "$1" in
+		cloudflare) echo "1.1.1.1 1.0.0.1" ;;
+		quad9) echo "9.9.9.9 149.112.112.112" ;;
+		*) echo "8.8.8.8 8.8.4.4" ;;
+	esac
+}
+
+dns_ok() {
+	i=0
+	while [ $i -lt 20 ]; do
+		nslookup example.com 127.0.0.1 >/dev/null 2>&1 && return 0
+		sleep 1; i=$((i + 1))
+	done
+	return 1
+}
+
+load() {
+	# Install the built file, restart dnsmasq and make sure it still answers.
+	mv -f "$R/blocklist.conf" "$CONF"
+	/etc/init.d/dnsmasq restart >/dev/null 2>&1
+	if dns_ok; then
+		state on; date +%s > "$R/updated"; note "loaded $(cat "$R/count") domains"
+		return 0
+	fi
+	rm -f "$CONF"; /etc/init.d/dnsmasq restart >/dev/null 2>&1
+	state failed; note 'dnsmasq stopped answering with the list; removed it again'
+	return 1
+}
+
+build() {
+	# Domains: lower-case names with at least one dot and only DNS characters.
+	[ -s "$R/domains" ] || return 1
+	list=$(setting list); up=$(setting upstream)
+	{
+		echo "# Orbit ad blocking ($list), generated $(date -u '+%F %T') UTC"
+		echo 'no-resolv'
+		for s in $(upstream_servers "$up"); do echo "server=$s"; done
+		echo 'cache-size=2000'
+		# Always reachable: list downloads and Tailscale.
+		for d in githubusercontent.com tailscale.com tailscale.io; do echo "server=/$d/#"; done
+		if [ -s "$S/allow" ]; then
+			grep -E '^[a-z0-9_.-]+\.[a-z0-9_-]+$' "$S/allow" | while read -r d; do echo "server=/$d/#"; done
+			grep -v -x -F -f "$S/allow" "$R/domains"
+		else
+			cat "$R/domains"
+		fi | awk '!/^server=|^#|^no-resolv|^cache-size/ { print "local=/" $0 "/"; next } { print }'
+	} > "$R/blocklist.conf"
+	grep -c '^local=/' "$R/blocklist.conf" > "$R/count"
+	[ "$(cat "$R/count")" -ge 1000 ] || { note "too few domains ($(cat "$R/count"))"; return 1; }
+}
+
+download() {
+	list=$(setting list)
+	src=$(source_url "$list") || { note "unknown list $list"; return 1; }
+	url=${src% *} format=${src#* }
+	avail=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
+	if [ "${avail:-0}" -lt 50000 ]; then note "not enough memory (${avail} kB)"; return 1; fi
+	state updating; note "downloading $list"
+	rm -f "$R/raw"
+	curl -fsS --connect-timeout 20 --max-time 180 -o "$R/raw" "$url" || { note 'download failed'; rm -f "$R/raw"; return 1; }
+	if [ "$format" = dnsmasq ]; then
+		awk -F/ '/^local=\/[^\/]+\/$/ { print tolower($2) }' "$R/raw"
+	else
+		awk '($1 == "0.0.0.0" || $1 == "127.0.0.1") && NF >= 2 { print tolower($2) }' "$R/raw"
+	fi | grep -E '^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)+$' | grep -v -E '^[0-9.]+$' | sort -u > "$R/domains.new"
+	rm -f "$R/raw"
+	n=$(wc -l < "$R/domains.new")
+	[ "$n" -ge 1000 ] || { note "list looks wrong ($n domains)"; rm -f "$R/domains.new"; return 1; }
+	mv -f "$R/domains.new" "$R/domains"
+	echo "$list" > "$R/domains.list"
+}
+
+update() {
+	if download && build && load; then return 0; fi
+	# Keep the previous list loaded if one is; otherwise report the failure.
+	[ -f "$CONF" ] && state on || state failed
+	return 1
+}
+
+rebuild() {
+	if [ "$(cat "$R/domains.list" 2>/dev/null)" != "$(setting list)" ]; then update; return; fi
+	build && load
+}
+
+running() { pid=$(cat "$R/updater.pid" 2>/dev/null) && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
+
+period() { case "$(setting interval)" in weekly) echo 604800 ;; manual) echo 0 ;; *) echo 86400 ;; esac; }
+
+updater() {
+	# Load the list (it lives in RAM), then refresh it on the owner's schedule:
+	# daily, weekly or only when "Update list now" is pressed.
+	echo $$ > "$R/updater.pid"
+	failures=0
+	while [ -f "$S/enabled" ]; do
+		p=$(period); last=$(cat "$R/updated" 2>/dev/null); now=$(date +%s)
+		if [ -f "$CONF" ] && [ -n "$last" ]; then
+			if [ "$p" = 0 ]; then rm -f "$R/next"; break; fi
+			due=$((last + p))
+			if [ "$now" -lt "$due" ]; then echo "$due" > "$R/next"; sleep $((due - now)); continue; fi
+		fi
+		if ( flock 9; update ) 9>"$R/lock"; then failures=0
+		else failures=$((failures + 1)); [ $failures -lt 6 ] && sleep 60 || sleep 1800; fi
+	done
+	rm -f "$R/updater.pid"
+}
+
+case "$1" in
+	start)
+		[ -f "$S/enabled" ] || exit 2
+		running && exit 0
+		/bin/sh "$0" updater </dev/null >/dev/null 2>&1 &
+		;;
+	stop)
+		if running; then kill "$(cat "$R/updater.pid")" 2>/dev/null; fi
+		rm -f "$R/updater.pid"
+		if [ -f "$CONF" ]; then rm -f "$CONF"; /etc/init.d/dnsmasq restart >/dev/null 2>&1; fi
+		state off; note 'stopped'
+		;;
+	update) ( flock 9; update ) 9>"$R/lock" ;;
+	restart)
+		# Schedule changed: restart the updater without re-downloading a fresh list.
+		if running; then kill "$(cat "$R/updater.pid")" 2>/dev/null; fi
+		rm -f "$R/updater.pid" "$R/next"
+		[ -f "$S/enabled" ] && /bin/sh "$0" updater </dev/null >/dev/null 2>&1 &
+		;;
+	rebuild) ( flock 9; rebuild ) 9>"$R/lock" ;;
+	updater) updater ;;
+	boot) [ -f "$S/enabled" ] && /bin/sh "$0" start ;;
+	*) echo "usage: $0 start|stop|update|rebuild|boot"; exit 2 ;;
+esac
