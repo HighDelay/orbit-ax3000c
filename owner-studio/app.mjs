@@ -1002,7 +1002,8 @@ const AB_LISTS=[['oisd-small','OISD Small','Ads and trackers with the fewest fal
  ['hagezi-light','HaGeZi Light','Ads, trackers and telemetry from popular sites. Very few false positives.',80000],
  ['stevenblack','StevenBlack Unified','Ads and malware hosts; a long-standing hosts list.',81000],
  ['hagezi-pro-mini','HaGeZi Pro mini','Stronger blocking of ads, trackers and telemetry; still conservative.',96000],
- ['hagezi-normal','HaGeZi Normal','Broad blocking; occasional breakage on some sites.',180000]];
+ ['hagezi-normal','HaGeZi Normal','Broad blocking; occasional breakage on some sites. Large lists slow down lookups that are not yet cached on this firmware’s DNS server.',180000],
+ ['oisd-big','OISD Big','Ads, trackers, malware and phishing, with few false positives. Measured on this unit: about 35 MB of memory, and lookups not yet cached take about 0.2 s longer than with a ~100k list. Needs 80 MB free.',212000]];
 const AB_ADDONS=[['hostsvn','hostsVN','Vietnamese ads and trackers (18,000+ domains).',18600],['abpvn','ABPVN','Ad servers from the Vietnamese ABPVN filter list (its domain rules only).',80],['native-samsung','Samsung','Smart TV and phone telemetry.',200],['native-lgwebos','LG webOS','LG TV telemetry and ads.',600],['native-roku','Roku','Roku telemetry.',100],
  ['native-amazon','Amazon','Fire TV, Echo and Kindle telemetry. Can affect some Alexa features.',450],['native-apple','Apple','Apple telemetry. Can affect crash reports and some iCloud diagnostics.',130],
  ['native-winoffice','Windows & Office','Windows and Office telemetry.',500],['native-xiaomi','Xiaomi','Xiaomi phone and smart-home telemetry. Can affect some Mi Home features.',450],

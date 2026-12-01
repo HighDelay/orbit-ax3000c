@@ -25,6 +25,7 @@ source_url() {
 		hagezi-normal) echo "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/dnsmasq/multi.txt dnsmasq" ;;
 		hagezi-pro-mini) echo "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/dnsmasq/pro.mini.txt dnsmasq" ;;
 		oisd-small) echo "https://small.oisd.nl/dnsmasq2 dnsmasq" ;;
+		oisd-big) echo "https://big.oisd.nl/dnsmasq2 dnsmasq" ;;
 		stevenblack) echo "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts hosts" ;;
 		hostsvn) echo "https://raw.githubusercontent.com/bigdargon/hostsVN/master/hosts hosts" ;;
 		abpvn) echo "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn.txt abp" ;;
