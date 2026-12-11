@@ -490,7 +490,7 @@ end
 M.adblock_root=M.root..'/adblock'
 M.adblock_ram='/tmp/orbit-adblock'
 M.adblock_script='/etc/owner-control/studio/adblock.sh'
-M.adblock_lists={['oisd-big']=true,['oisd-small']=true,['hagezi-light']=true,['hagezi-pro-mini']=true,['hagezi-normal']=true,stevenblack=true}
+M.adblock_lists={['adguard-dns']=true,['oisd-big']=true,['oisd-small']=true,['hagezi-light']=true,['hagezi-pro-mini']=true,['hagezi-normal']=true,stevenblack=true}
 M.adblock_addons={hostsvn=true,abpvn=true,peterlowe=true,['native-amazon']=true,['native-apple']=true,['native-huawei']=true,['native-lgwebos']=true,['native-oppo-realme']=true,['native-roku']=true,['native-samsung']=true,['native-tiktok']=true,['native-vivo']=true,['native-winoffice']=true,['native-xiaomi']=true}
 M.adblock_upstreams={google=true,cloudflare=true,quad9=true}
 M.adblock_intervals={daily=true,weekly=true,manual=true}
@@ -536,7 +536,7 @@ function M.adblock_set(enabled,list,upstream,interval,addons)
  M.exec('mkdir -p '..M.adblock_root..' && chmod 700 '..M.adblock_root)
  M.write(M.adblock_root..'/settings','list='..list..'\nupstream='..upstream..'\ninterval='..interval..'\naddons='..addon_text..'\n')
  if enabled then
-  local need=({['hagezi-normal']=70000,['oisd-big']=80000})[list]
+  local need=({['hagezi-normal']=70000,['oisd-big']=80000,['adguard-dns']=80000})[list]
   if need then
    local mem=tonumber(M.capture("awk '/MemAvailable/{print $2}' /proc/meminfo",32):match('%d+') or '')
    if mem and mem<need then error('Not enough free memory for this list (about '..math.floor(need/1000)..' MB free needed); choose a smaller one or stop Tailscale') end

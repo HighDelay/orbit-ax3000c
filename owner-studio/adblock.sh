@@ -26,6 +26,7 @@ source_url() {
 		hagezi-pro-mini) echo "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/dnsmasq/pro.mini.txt dnsmasq" ;;
 		oisd-small) echo "https://small.oisd.nl/dnsmasq2 dnsmasq" ;;
 		oisd-big) echo "https://big.oisd.nl/dnsmasq2 dnsmasq" ;;
+		adguard-dns) echo "https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt abp" ;;
 		stevenblack) echo "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts hosts" ;;
 		hostsvn) echo "https://raw.githubusercontent.com/bigdargon/hostsVN/master/hosts hosts" ;;
 		abpvn) echo "https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn.txt abp" ;;
@@ -83,8 +84,10 @@ build() {
 		if [ ! -f "$S/nostats" ]; then echo 'log-queries'; echo "log-facility=$R/dns.log"; echo 'log-async=25'; fi
 		# Always reachable: list downloads and Tailscale.
 		for d in githubusercontent.com tailscale.com tailscale.io; do echo "server=/$d/#"; done
-		[ -s "$S/allow" ] && grep -E '^[a-z0-9_.-]+\.[a-z0-9_-]+$' "$S/allow" | while read -r d; do echo "server=/$d/#"; done
-		if [ -s "$S/allow" ]; then grep -v -x -F -f "$S/allow" "$R/domains"; else cat "$R/domains"; fi | awk '{ print "local=/" $0 "/" }'
+		# The owner's allowlist and the lists' own exceptions.
+		cat "$S/allow" "$R/exceptions" 2>/dev/null | grep -E '^[a-z0-9_.-]+\.[a-z0-9_-]+$' | sort -u > "$R/allowed"
+		while read -r d; do echo "server=/$d/#"; done < "$R/allowed"
+		if [ -s "$R/allowed" ]; then grep -v -x -F -f "$R/allowed" "$R/domains"; else cat "$R/domains"; fi | awk '{ print "local=/" $0 "/" }'
 	} > "$R/blocklist.conf"
 	grep -c '^local=/' "$R/blocklist.conf" > "$R/count"
 	[ "$(cat "$R/count")" -ge 1000 ] || { note "too few domains ($(cat "$R/count"))"; return 1; }
@@ -105,6 +108,9 @@ fetch_one() {
 		# request-type options) apply to DNS. Site-specific ($domain=), path,
 		# exception (@@) and element-hiding rules are left out.
 		grep -E '^\|\|[a-z0-9.-]+\^(\$(third-party|3p|script|image|xmlhttprequest|subdocument|popup|all|document|important)(,(third-party|3p|script|image|xmlhttprequest|subdocument|popup|all|document|important))*)?$' "$R/raw" | sed 's/^||//; s/\^.*$//' | tr 'A-Z' 'a-z'
+		# Whole-domain exceptions (@@||name^) become allow rules, like the
+		# owner's allowlist, so domains the list keeps reachable stay reachable.
+		grep -E '^@@\|\|[a-z0-9.-]+\^(\$important)?$' "$R/raw" | sed 's/^@@||//; s/\^.*$//' | tr 'A-Z' 'a-z' >> "$R/exceptions.new"
 	elif [ "$format" = dnsmasq ]; then
 		# local=/name/, server=/name/ (Peter Lowe) or address=/name/ lines.
 		awk -F/ '/^(local|server|address)=\/[^\/]+\/(0\.0\.0\.0|::)?$/ { print tolower($2) }' "$R/raw"
@@ -119,7 +125,7 @@ download() {
 	avail=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
 	if [ "${avail:-0}" -lt 50000 ]; then note "not enough memory (${avail} kB)"; return 1; fi
 	state updating; note "downloading $list${addons:+ + $addons}"
-	: > "$R/domains.new"
+	: > "$R/domains.new"; : > "$R/exceptions.new"
 	fetch_one "$list" || { rm -f "$R/domains.new"; return 1; }
 	# Add-ons are optional: one that fails is skipped, not fatal.
 	for a in $(echo "$addons" | tr ',' ' '); do fetch_one "$a" || note "skipped add-on $a"; done
@@ -128,6 +134,7 @@ download() {
 	n=$(wc -l < "$R/domains.sorted")
 	[ "$n" -ge 1000 ] || { note "list looks wrong ($n domains)"; rm -f "$R/domains.sorted"; return 1; }
 	mv -f "$R/domains.sorted" "$R/domains"
+	grep -E '^[a-z0-9_.-]+\.[a-z0-9_-]+$' "$R/exceptions.new" | sort -u > "$R/exceptions"; rm -f "$R/exceptions.new"
 	echo "$list${addons:+,$addons}" > "$R/domains.list"
 }
 
